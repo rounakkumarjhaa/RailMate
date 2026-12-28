@@ -4,18 +4,34 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadEnvFile, SERVICE_PORTS } from '../shared/config.js';
+import { createLogger, requestLogger } from '../shared/logger.js';
+import { attachRequestId, securityHeaders, buildCorsOptions } from '../shared/security.js';
+import { notFoundHandler, errorHandler } from '../shared/errors.js';
+import { buildHealthPayload } from '../shared/response.js';
+import { cleanString, parsePositiveInt, parseNonNegativeNumber } from '../shared/validate.js';
+import { requireAuth, optionalAuth } from '../shared/auth.js';
+
+loadEnvFile();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const logger = createLogger('booking-service');
 
 const app = express();
-const PORT = process.env.PORT || 5003;
+const PORT = process.env.PORT || SERVICE_PORTS.booking;
+const PAYMENT_TEST_MODE = process.env.PAYMENT_TEST_MODE !== 'false';
+const UPI_PAYEE = process.env.UPI_TEST_PAYEE || 'railmate.demo@upi';
 
-app.use(cors());
-app.use(express.json());
+app.use(attachRequestId);
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(express.json({ limit: '512kb' }));
+app.use(requestLogger(logger));
 
 // Initialize SQLite database for bookings
-const db = new DatabaseSync(path.join(__dirname, 'booking.sqlite'));
+const dbPath = process.env.BOOKING_DB_PATH || path.join(__dirname, 'booking.sqlite');
+const db = new DatabaseSync(dbPath);
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS bookings (
@@ -42,68 +58,98 @@ db.exec(`
   );
 `);
 
-// ML / Statistical Confirmation Probability Engine
-function calculateProbability({ wlNumber, bookingClass, daysUntilJourney, quota = 'GN' }) {
-  const wl = parseInt(wlNumber, 10);
-  const days = Math.max(1, parseInt(daysUntilJourney, 10) || 5);
+// Transparent Heuristic Waiting-List Confirmation Estimator
+// Explicitly NOT a live ML model or CRIS prediction — exposes exact factors & assumptions.
+function calculateProbability({ wlNumber, bookingClass = '3A', daysUntilJourney = 5, quota = 'GN' }) {
+  const wl = Number.parseInt(wlNumber, 10);
+  const days = parsePositiveInt(daysUntilJourney, 5, { min: 1, max: 120 });
+  const normalizedClass = String(bookingClass || '3A').toUpperCase();
+  const normalizedQuota = String(quota || 'GN').toUpperCase();
 
-  if (isNaN(wl) || wl <= 0) {
+  if (Number.isNaN(wl) || wl <= 0) {
     return {
+      wlNumber: 0,
+      bookingClass: normalizedClass,
+      daysUntilJourney: days,
+      quota: normalizedQuota,
       probability: 100,
       badge: 'HIGH',
       badgeColor: 'emerald',
       label: 'Confirmed / Available',
-      analysis: 'Seats are instantly confirmed at the time of reservation.',
-      historicalTrend: '100% confirmation historically'
+      isHeuristicEstimate: true,
+      analysis: 'Waiting list position is 0, meaning a confirmed seat is available at the time of check.',
+      historicalTrend: 'Heuristic estimate only — no historical PNR dataset connected.',
+      factors: [
+        { name: 'Waiting List Position', value: 'WL 0 (Available)', impact: 'Immediate confirmation' },
+      ],
+      disclaimer: 'This is a transparent rule-based estimate, not an official Indian Railways / CRIS confirmation guarantee.',
     };
   }
 
-  // Baseline cancellation rates by coach class
-  // 1A/EC: Low cancellations (8-10%)
-  // 2A: Moderate cancellations (18-22%)
-  // 3A/3E: High cancellations (28-35%)
-  // SL: Very high cancellations (40-50%)
   let classFactor = 1.0;
-  if (bookingClass === '1A' || bookingClass === 'EC') classFactor = 0.6;
-  else if (bookingClass === '2A') classFactor = 0.85;
-  else if (bookingClass === '3A' || bookingClass === '3E' || bookingClass === 'CC') classFactor = 1.15;
-  else if (bookingClass === 'SL' || bookingClass === '2S') classFactor = 1.45;
+  let classReason = 'Moderate baseline cancellation turnover';
+  if (normalizedClass === '1A' || normalizedClass === 'EC') {
+    classFactor = 0.6;
+    classReason = 'Lower churn due to fewer berths and higher fares';
+  } else if (normalizedClass === '2A') {
+    classFactor = 0.85;
+    classReason = 'Slightly lower churn than 3A';
+  } else if (normalizedClass === '3A' || normalizedClass === '3E' || normalizedClass === 'CC') {
+    classFactor = 1.15;
+    classReason = 'Higher berth pool and frequent itinerary changes';
+  } else if (normalizedClass === 'SL' || normalizedClass === '2S') {
+    classFactor = 1.45;
+    classReason = 'Highest seat inventory and typical cancellation rate';
+  }
 
-  // Quota factor
   let quotaFactor = 1.0;
-  if (quota === 'TQ' || quota === 'Tatkal') quotaFactor = 0.5; // Tatkal WL rarely confirms
-  else if (quota === 'LD' || quota === 'Ladies') quotaFactor = 1.2;
+  let quotaReason = 'Standard General quota cancellation curve';
+  if (normalizedQuota === 'TQ' || normalizedQuota === 'TATKAL') {
+    quotaFactor = 0.5;
+    quotaReason = 'Tatkal waiting lists clear significantly less often';
+  } else if (normalizedQuota === 'LD' || normalizedQuota === 'LADIES') {
+    quotaFactor = 1.2;
+    quotaReason = 'Modestly higher clearance flexibility assumed';
+  }
 
-  // Expected confirmations based on days left
-  const expectedCancellations = (days * 2.4 * classFactor * quotaFactor);
-  let probability = Math.round(100 - (wl * 100) / (expectedCancellations + wl * 0.7));
-
-  // Cap between 5% and 98%
-  probability = Math.min(98, Math.max(5, probability));
+  const expectedCancellations = days * 2.4 * classFactor * quotaFactor;
+  const rawScore = 100 - (wl * 100) / (expectedCancellations + wl * 0.7);
+  const probability = Math.min(98, Math.max(5, Math.round(rawScore)));
 
   let badge = 'HIGH';
   let badgeColor = 'emerald';
-  let analysis = `With ${days} days remaining, historical trends project approximately ${Math.round(expectedCancellations)} cancellations in ${bookingClass}. Strong likelihood of chart confirmation.`;
+  let analysis = `Heuristic estimate with ${days} day(s) remaining assumes ~${Math.round(expectedCancellations)} cancellations in ${normalizedClass} (${normalizedQuota}).`;
 
   if (probability < 45) {
     badge = 'LOW';
     badgeColor = 'rose';
-    analysis = `High waiting list of ${wl} with only ${days} days left. Recommendation: opt for alternative trains or Tatkal quota.`;
+    analysis = `High waiting list (${wl}) with ${days} day(s) remaining yields ~${Math.round(expectedCancellations)} assumed cancellations. Consider alternate trains or quotas.`;
   } else if (probability < 75) {
     badge = 'MEDIUM';
     badgeColor = 'amber';
-    analysis = `RAC is very likely. Chart preparation 4 hours before departure will decide final berth allotment.`;
+    analysis = `Borderline estimate (~${Math.round(expectedCancellations)} assumed cancellations vs WL ${wl}). Final berth allotment depends on chart preparation.`;
   }
 
   return {
     wlNumber: wl,
-    bookingClass,
+    bookingClass: normalizedClass,
     daysUntilJourney: days,
+    quota: normalizedQuota,
     probability,
     badge,
     badgeColor,
+    isHeuristicEstimate: true,
+    estimatedCancellations: Math.round(expectedCancellations),
     analysis,
-    historicalTrend: `${probability}% confirmed over past 90 days on this route`
+    historicalTrend: 'Heuristic model estimate — not live CRIS or 90-day empirical data.',
+    factors: [
+      { name: 'Waiting List Position', value: `WL ${wl}`, impact: `Needs ~${wl} cancellations to confirm` },
+      { name: 'Days Until Departure', value: `${days} day(s)`, impact: `Base turnover ${days} × 2.4 = ${(days * 2.4).toFixed(1)}` },
+      { name: 'Class Multiplier', value: `${normalizedClass} (×${classFactor})`, impact: classReason },
+      { name: 'Quota Multiplier', value: `${normalizedQuota} (×${quotaFactor})`, impact: quotaReason },
+    ],
+    formula: 'clamp(5..98, round(100 - (WL * 100) / (days * 2.4 * classFactor * quotaFactor + WL * 0.7)))',
+    disclaimer: 'This is a transparent heuristic estimate for planning only, not an official IRCTC/CRIS confirmation prediction.',
   };
 }
 
@@ -176,19 +222,28 @@ function generateUpiQrSvg(upiUri) {
 }
 
 // Routes
-app.get('/health', (req, res) => {
-  res.json({ service: 'booking-service', status: 'healthy', port: PORT, timestamp: new Date().toISOString() });
+app.get('/health', (_req, res) => {
+  res.json(
+    buildHealthPayload('booking-service', PORT, {
+      paymentTestMode: PAYMENT_TEST_MODE,
+      probabilityModel: 'transparent-heuristic-v1',
+    })
+  );
 });
 
 // Confirmation Probability API
 app.post('/predict-probability', (req, res) => {
-  try {
-    const { wlNumber, bookingClass = '3A', daysUntilJourney = 5, quota = 'GN' } = req.body;
-    const prediction = calculateProbability({ wlNumber, bookingClass, daysUntilJourney, quota });
-    res.json({ success: true, ...prediction });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to compute probability' });
+  const { wlNumber, bookingClass = '3A', daysUntilJourney = 5, quota = 'GN' } = req.body || {};
+  const wlParsed = Number.parseInt(wlNumber, 10);
+  if (wlNumber === undefined || Number.isNaN(wlParsed) || wlParsed < 0 || wlParsed > 500) {
+    return res.status(400).json({
+      success: false,
+      error: 'wlNumber must be an integer between 0 and 500.',
+      code: 'INVALID_WL_NUMBER',
+    });
   }
+  const prediction = calculateProbability({ wlNumber: wlParsed, bookingClass, daysUntilJourney, quota });
+  res.json({ success: true, ...prediction });
 });
 
 // Create booking draft

@@ -1,132 +1,107 @@
-# 🚆 RailMate — AI-Powered Microservices Travel Assistant
+# RailMate — AI-Powered Indian Railway Travel Assistant
 
-**RailMate** is a microservices-based Indian Railways smart travel assistant featuring a distinctive, visually appealing user interface with Indian flag tricolor accents, dark mode glassmorphism, offline SQLite caching, direct UPI payments, real-time train tracking, in-seat food ordering, and comprehensive regional language NLP powered by **Sarvam AI**.
+RailMate is a microservices-based Indian Railways travel assistant built with Node.js (ES Modules + `node:sqlite`), Express, React 18, Vite 6, and Tailwind CSS 3.
 
----
-
-## 🌟 Key Features
-
-### 1. ⚡ Microservices Architecture (7 Independent Services + Gateway)
-- **API Gateway (`Port 5050`)**: Central entry point with routing, proxying, and a live health monitor.
-- **Auth Service (`Port 5001`)**: Mobile OTP verification, email/password login, user profile, RailCoins loyalty points, and saved co-passengers for 1-click Tatkal booking.
-- **Railway Service (`Port 5002`)**: Real-time **ConfirmTkt** PNR status & **Where Is My Train** live GPS telemetry, speed gauges, delay calculation, and platform numbers.
-- **Booking & Probability Service (`Port 5003`)**: Train seat reservation engine and ML/heuristic **Waiting List Confirmation Probability Engine** with direct **NPCI UPI** deep linking and dynamic QR codes.
-- **Food Delivery Service (`Port 5004`)**: **Zomato & IRCTC e-Catering** in-seat delivery system synchronized with live train arrival ETA at upcoming stations.
-- **Destination Guide Service (`Port 5005`)**: Curated Indian scenic rail routes, high-resolution photo galleries, interactive travel checklists, and **Google Places API** station amenities explorer.
-- **Real-Time Journey Sharing Service (`Port 5006`)**: Share live tracking links with family via 1-click WhatsApp with live speed, battery level, next station ETA, and emergency RPF 139 SOS dispatch.
-- **Voice AI & Regional NLP Service (`Port 5007`)**: Native Indic language assistant powered by **Sarvam AI** (Saaras STT, Bulbul TTS, Mayura Translation) supporting Hindi, Tamil, Telugu, Bengali, Marathi, Gujarati, and English.
-
-### 2. 💳 Direct UPI Payment Engine
-- Dynamic NPCI-compliant UPI URI generation (`upi://pay?pa=railmate.irctc@icici&pn=...&am=...&tr=...`).
-- Crisp SVG QR code display for instant scanning.
-- 1-click deep link intents for **Google Pay, PhonePe, Paytm, BHIM, and CRED**.
-- Instant test verification simulation that verifies the transaction and generates a confirmed e-ticket with barcode and coach/berth assignment.
-
-### 3. 💾 Offline Data Caching (Local SQLite / Room Engine)
-- Zero-connectivity resilience inside train tunnels and remote sections.
-- Caches PNR lookups, confirmed digital boarding passes, full station schedules, and interactive checklists into a local persistent database.
-- Automatic offline detection and recovery without interrupting the traveler experience.
-
-### 4. 🎙️ Sarvam AI Indic Regional Voice Assistant
-- Speaks and understands natural language queries across major Indian languages:
-  - **Hindi (हिन्दी)**: *"मेरी ट्रेन 12952 कहां तक पहुंची?"*
-  - **Tamil (தமிழ்)**: *"ரயில் 12952 எங்குள்ளது?"*
-  - **English**: *"Check PNR 2849102941 status"*
-- Intent classifier automatically navigates to the requested feature in the application.
+> **Transparency Notice:** RailMate clearly labels every response by source (`Live API Data`, `Offline Cached`, `Curated Dataset`, `Heuristic Estimate`, `Safe Test Mode`, or `Fallback`). It never fabricates real bank payments, official IRCTC reservations, CRIS PNR confirmations, or live emergency dispatches.
 
 ---
 
-## 🚀 Quick Start Guide
+## Key Features
 
-### 1. Prerequisites
-- **Node.js** v18+ (Verified with Node.js v24)
-- **npm** v9+
+### Core Railway Experience
+- **Live Train Tracker** — Searches across 2,850+ trains, shows station-by-station schedules with stop filtering, optional 30-second auto-refresh, save-journey support, and explicit live vs fallback data badges.
+- **PNR Status Checker** — Queries ConfirmTkt endpoints with sample-preview disclosure for demo PNRs, dynamic PNR barcode rendering, recent lookup history, and offline caching.
+- **Train Search & Booking Workflow (Safe Test Mode)** — Search across 9,000+ lazily loaded Indian Railway stations, compare classes/fares, validate passenger forms, simulate UPI checkout with session expiry, and download a clearly marked test receipt.
+- **Waiting-List Confirmation Estimator** — Transparent rule-based heuristic exposing the exact formula, class/quota multipliers, and assumptions.
+- **Seat Food Ordering (Curated Demo Menu)** — Browse station menus, apply demo coupon `RAILMATE50`, save test orders to SQLite, view recent orders, and receive real `404` responses for unknown order IDs.
+- **Station Information & Amenities** — Explore zones, coordinates, standard facilities, featured stopping trains, and curated (or live Google Places) station lounges and services.
+- **Destinations & Travel Checklists** — Curated rail destinations, nearby attractions, and offline-persisted bucket-list notes.
 
-### 2. Install Dependencies
+### Safety, AI, Offline & Personalization
+- **Emergency Assistance Hub** — Official Indian Railways and national emergency numbers (`139`, `112`, `182`, `1091`, `108`, `1930`) with one-tap call/copy and direct disclaimer that RailMate does not automatically dispatch authorities.
+- **Journey Sharing** — Creates shareable references and WhatsApp links with simulated telemetry clearly disclosed.
+- **AI Voice & Chat Assistant** — Supports 7 Indic/English languages (`hi-IN`, `en-IN`, `ta-IN`, `te-IN`, `bn-IN`, `mr-IN`, `gu-IN`). Uses OpenAI/Gemini/Sarvam when API keys are set, otherwise transparently reports its local Direct Route Engine.
+- **User Dashboard & Auth** — Salted `scrypt` password hashing, HMAC-SHA256 signed tokens, single-use OTP verification (no hardcoded bypass), profile name editing, saved co-passenger CRUD, saved journeys, offline test passes, and booking cancellation.
+- **Offline PWA & Notifications** — IndexedDB v2 cache (`pnr_cache`, `tickets_cache`, `schedules_cache`, `checklist_cache`, `saved_journeys`, `notifications_cache`), web app manifest, service worker shell caching, and local Alerts & Reminders drawer.
+- **Dark & Light Glassmorphism UI** — Responsive layout, reduced-motion support, keyboard `ESC` + backdrop dismissal, ARIA dialogs, skip-to-content link, toast notifications, skeletons, and error boundary.
+
+---
+
+## Microservices Architecture
+
+| Service | Default Port | Storage | Key Endpoints |
+| --- | --- | --- | --- |
+| API Gateway | `5050` | In-memory | `/api/*` proxy, `/api/health` |
+| Auth Service | `5001` | `auth.sqlite` | `/register`, `/login`, `/send-otp`, `/verify-otp`, `/me`, `/profile/:id`, `/passengers` |
+| Railway Service | `5002` | `railway.sqlite` + JSON | `/stations`, `/stations/:code`, `/trains`, `/search-trains`, `/live-status/:num`, `/pnr/:pnr` |
+| Booking Service | `5003` | `booking.sqlite` | `/predict-probability`, `/create-booking`, `/upi/verify-payment`, `/cancel/:id`, `/user-bookings/:userId` |
+| Food Service | `5004` | `food.sqlite` | `/restaurants`, `/restaurant/:id`, `/order`, `/order/:orderId`, `/orders` |
+| Destination Service | `5005` | Static + optional API | `/featured-destinations`, `/nearby-places`, `/places-to-visit`, `/google-places-search` |
+| Journey Service | `5006` | In-memory | `/share-journey`, `/live/:token`, `/sos`, `/emergency-contacts` |
+| Voice AI Service | `5007` | Optional LLM APIs | `/supported-languages`, `/process-query`, `/chat-assistant`, `/sarvam-stt` |
+
+Shared backend utilities live in `services/shared/` (`config.js`, `logger.js`, `errors.js`, `response.js`, `validate.js`, `rateLimit.js`, `security.js`, `auth.js`). See [architecture.md](architecture.md) for the full diagram.
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **Node.js** 22+ (uses built-in `node:sqlite` and `node:test`)
+- **npm** 9+
+
+### 1. Install Dependencies
 ```bash
-# In the root directory:
 npm install
-
-# In the client directory:
-cd client && npm install && cd ..
+npm --prefix client install
 ```
 
-### 3. Start the Application
-
-You can start the entire microservices cluster and the frontend with one command:
-
+### 2. Configure Environment (Optional)
 ```bash
-# Terminal 1: Launch all 8 backend microservices
-node orchestrator.js
+cp .env.example .env
+```
+Edit `.env` to set `RAILMATE_AUTH_SECRET`, `ALLOWED_ORIGINS`, or optional keys (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `SARVAM_API_KEY`, `GOOGLE_PLACES_API_KEY`). **Never commit `.env`.**
 
-# Terminal 2: Launch the React Vite frontend
+### 3. Run Locally
+```bash
+# Terminal 1: Start all 7 microservices + API Gateway (with readiness check)
+npm start
+
+# Terminal 2: Start Vite frontend (http://localhost:3000)
 npm run dev:client
 ```
 
-- **Frontend App**: Open [http://localhost:3000](http://localhost:3000)
-- **API Gateway**: Running on [http://localhost:5050](http://localhost:5050)
-- **Cluster Health Monitor**: Open [http://localhost:5050/api/health](http://localhost:5050/api/health)
-
----
-
-## 🧪 Verification & Testing
-
-To test all 11 microservice endpoints and end-to-end integration:
-
+### 4. Verify & Build
 ```bash
-# Run the integration test suite
-node test-e2e.js
+# Backend unit & API integration tests
+npm test
+
+# Client utility tests
+npm --prefix client test
+
+# Production client build
+npm run build:client
 ```
 
 ---
 
-## 📂 Project Structure
-
-```
-RailMate/
-├── architecture.md                    # Microservices blueprint & network diagram
-├── orchestrator.js                    # Unified microservices launcher & logger
-├── test-e2e.js                        # End-to-end API gateway test suite
-├── test-services.js                   # Healthcheck test script
-├── package.json                       # Root scripts and dependencies
-├── services/
-│   ├── api-gateway/                   # Port 5050: Central Reverse Proxy
-│   ├── auth-service/                  # Port 5001: User Auth & Passengers (SQLite)
-│   ├── railway-service/               # Port 5002: WhereIsMyTrain & ConfirmTkt (SQLite)
-│   ├── booking-service/               # Port 5003: Seat Lock, ML Probability & UPI (SQLite)
-│   ├── food-service/                  # Port 5004: Station Menus & Seat Delivery (SQLite)
-│   ├── destination-service/           # Port 5005: Google Places & Photo Checklists
-│   ├── journey-service/               # Port 5006: Real-time Telemetry & SOS
-│   └── voice-ai-service/              # Port 5007: Sarvam AI Indic Regional NLP
-└── client/                            # Port 3000: Vite + React 18 + Tailwind CSS
-    ├── index.html
-    ├── vite.config.js
-    ├── tailwind.config.js
-    └── src/
-        ├── App.jsx
-        ├── main.jsx
-        ├── index.css
-        ├── components/
-        │   ├── Navbar.jsx
-        │   ├── LiveTrainTracker.jsx
-        │   ├── PnrStatusChecker.jsx
-        │   ├── TicketBookingPortal.jsx
-        │   ├── ConfirmationPredictor.jsx
-        │   ├── UpiPaymentModal.jsx
-        │   ├── FoodOrderingSystem.jsx
-        │   ├── DestinationChecklist.jsx
-        │   ├── JourneyShareModal.jsx
-        │   ├── VoiceAssistantModal.jsx
-        │   ├── AuthModal.jsx
-        │   └── MicroservicesStatusModal.jsx
-        ├── services/
-        │   ├── api.js
-        │   └── offlineStorage.js      # Room / SQLite persistent caching engine
-        └── data/
-            └── translations.js        # Indic regional language dictionary
-```
+## Security & Privacy Highlights
+- Passwords hashed with salted `crypto.scryptSync` (legacy SHA-256 hashes auto-upgrade on login).
+- Signed HMAC-SHA256 bearer tokens with expiration and timing-safe verification.
+- OTPs stored hashed with attempt lockouts and single-use deletion; `devOtp` disabled when `NODE_ENV=production`.
+- Protected `/me`, `/profile/:id`, and `/passengers` routes verify token ownership.
+- API Gateway adds sliding-window rate limiting, `X-Request-Id` propagation, security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), CORS allow-list, payload limits, and upstream timeouts.
 
 ---
 
-## 🛡️ License
-MIT License. Built for modern Indian Railway travelers.
+## Documentation
+- [architecture.md](architecture.md) — Microservices diagram & shared modules
+- [docs/AUDIT.md](docs/AUDIT.md) — Initial repository audit & findings
+- [docs/ROADMAP.md](docs/ROADMAP.md) — 40-commit transformation plan
+- [docs/DATA_PIPELINE.md](docs/DATA_PIPELINE.md) — Canonical datasets & bundle size optimization
+- [docs/TRANSFORMATION_SUMMARY.md](docs/TRANSFORMATION_SUMMARY.md) — Verified summary of changes
+
+---
+
+## License
+MIT License.

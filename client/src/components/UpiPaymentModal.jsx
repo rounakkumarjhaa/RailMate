@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { QrCode, CheckCircle2, Clock, ShieldCheck, ArrowRight, X, ExternalLink, Sparkles, Copy, Check } from 'lucide-react';
+import { QrCode, CheckCircle2, Clock, ShieldCheck, ArrowRight, X, Download, Copy, Check, AlertTriangle } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { api } from '../services/api';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { useToast } from './ui/ToastContext';
 
 export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPaymentSuccess }) {
   useModalAccessibility(isOpen, onClose);
+  const { showToast } = useToast();
   const [timeLeft, setTimeLeft] = useState(300); // 5 mins
   const [copied, setCopied] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -31,39 +33,73 @@ export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPay
   const seconds = timeLeft % 60;
   const timeFormatted = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 
-  const upiUri = bookingDetails.payment?.upiUri || 'upi://pay?pa=railmate.irctc@icici&pn=RailMate&am=1750&cu=INR';
-  const totalAmount = bookingDetails.fareSummary?.totalAmount || 1855.20;
+  const isExpired = timeLeft <= 0;
+  const upiPayee = bookingDetails.payment?.upiPayee || 'railmate.demo@upi';
+  const totalAmount = bookingDetails.fareSummary?.totalAmount || 0;
 
   const handleCopyUpi = () => {
-    navigator.clipboard.writeText('railmate.irctc@icici');
+    navigator.clipboard?.writeText(upiPayee);
     setCopied(true);
+    showToast(`Copied test VPA ${upiPayee}`, 'info');
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSimulatePayment = async (appMethod = 'GPay / PhonePe UPI') => {
+  const handleDownloadReceipt = () => {
+    if (!confirmedTicket) return;
+    const text = [
+      'RailMate — SAFE TEST MODE RECEIPT (NOT A VALID IRCTC TICKET)',
+      '================================================================',
+      `Test PNR:       ${confirmedTicket.pnr}`,
+      `Train:          ${confirmedTicket.trainNumber} - ${confirmedTicket.trainName}`,
+      `Route:          ${confirmedTicket.fromCode} -> ${confirmedTicket.toCode}`,
+      `Journey Date:   ${confirmedTicket.journeyDate}`,
+      `Class / Quota:  ${confirmedTicket.journeyClass} / ${confirmedTicket.quota}`,
+      `Payment Method: ${confirmedTicket.paymentMethod}`,
+      `Test Txn ID:    ${confirmedTicket.upiTxnId}`,
+      `Amount (Sim):   INR ${Number(confirmedTicket.totalPaid).toFixed(2)}`,
+      `Booked At:      ${confirmedTicket.bookedAt}`,
+      '----------------------------------------------------------------',
+      'Disclaimer: No real money was charged and no live berth was reserved.',
+    ].join('\n');
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `railmate-test-receipt-${confirmedTicket.pnr}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSimulatePayment = async (appMethod = 'UPI_TEST_MODE') => {
+    if (isExpired) {
+      showToast('Checkout session expired. Close and restart booking.', 'warning');
+      return;
+    }
     setIsVerifying(true);
     try {
       const response = await api.verifyUpiPayment(
         bookingDetails.bookingId,
-        'UPI-REF-' + Math.floor(100000000000 + Math.random() * 900000000000),
+        'TEST-REF-' + Math.floor(100000000000 + Math.random() * 900000000000),
         appMethod
       );
 
       if (response.success && response.ticket) {
         setConfirmedTicket(response.ticket);
         onPaymentSuccess?.(response.ticket);
+        showToast('Test-mode checkout simulated. Saved offline.', 'success');
 
-        // Confetti celebration
         try {
           confetti({
-            particleCount: 100,
-            spread: 70,
-            origin: { y: 0.6 }
+            particleCount: 80,
+            spread: 65,
+            origin: { y: 0.6 },
           });
         } catch (e) {}
+      } else {
+        showToast(response.error || 'Simulation failed.', 'error');
       }
     } catch (err) {
-      alert('Verification failed. Please retry.');
+      showToast('Verification request failed. Please retry.', 'error');
     } finally {
       setIsVerifying(false);
     }
@@ -100,13 +136,13 @@ export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPay
                 <QrCode className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                  Direct UPI Payment
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 uppercase font-semibold">
-                    0% Convenience Markup
+                <h3 className="text-xl font-bold text-white flex items-center gap-2 flex-wrap">
+                  UPI Checkout
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 uppercase font-semibold">
+                    Safe Test Mode
                   </span>
                 </h3>
-                <p className="text-xs text-slate-400">Scan QR or trigger your preferred UPI App</p>
+                <p className="text-xs text-slate-400">Do NOT send real money — preview simulation only</p>
               </div>
             </div>
 
@@ -138,16 +174,27 @@ export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPay
               />
 
               <div className="mt-3 flex items-center gap-2 text-xs text-slate-300">
-                <span>VPA: <strong className="font-mono text-orange-400">railmate.irctc@icici</strong></span>
+                <span>Test VPA: <strong className="font-mono text-orange-400">{upiPayee}</strong></span>
                 <button
                   onClick={handleCopyUpi}
+                  aria-label="Copy test UPI ID"
                   className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white"
-                  title="Copy UPI ID"
+                  title="Copy Test UPI ID"
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
               </div>
+              <p className="mt-2 text-[10px] text-amber-300/90 text-center flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                Decorative preview QR — not linked to any bank account or NPCI merchant.
+              </p>
             </div>
+
+            {isExpired && (
+              <div className="mb-3 p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs text-center font-medium">
+                Session expired. Close this dialog and create a new booking draft.
+              </div>
+            )}
 
             {/* Quick UPI Apps Row */}
             <div className="space-y-2 mb-4">
@@ -173,14 +220,16 @@ export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPay
             {/* Instant Simulation Action */}
             <button
               onClick={() => handleSimulatePayment('UPI_INSTANT_TEST')}
-              disabled={isVerifying}
-              className="w-full py-3 rounded-2xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 text-white font-bold text-sm shadow-xl shadow-orange-500/20 transition-all flex items-center justify-center gap-2"
+              disabled={isVerifying || isExpired}
+              className="w-full py-3 rounded-2xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600 hover:from-orange-600 hover:to-amber-600 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-sm shadow-xl shadow-orange-500/20 transition-all flex items-center justify-center gap-2"
             >
               {isVerifying ? (
-                <span>Verifying UPI Transaction with Bank...</span>
+                <span>Simulating test-mode confirmation...</span>
+              ) : isExpired ? (
+                <span>Session Expired</span>
               ) : (
                 <>
-                  <CheckCircle2 className="w-5 h-5" /> Simulate Instant UPI Confirmation
+                  <CheckCircle2 className="w-5 h-5" /> Simulate Test-Mode Payment
                 </>
               )}
             </button>
@@ -192,13 +241,13 @@ export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPay
               <CheckCircle2 className="w-8 h-8" />
             </div>
 
-            <span className="text-xs px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold uppercase tracking-wider">
-              Payment Verified • Confirmed
+            <span className="text-xs px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold uppercase tracking-wider">
+              Safe Test Mode • Simulated Pass
             </span>
 
-            <h3 className="text-2xl font-black text-white mt-2">Ticket Reserved Successfully!</h3>
+            <h3 className="text-2xl font-black text-white mt-2">Test Booking Recorded</h3>
             <p className="text-xs text-slate-400 mt-1">
-              Your confirmed digital pass is now available and saved in offline SQLite storage.
+              No real money was charged and no live IRCTC berth was reserved. Stored locally for offline preview.
             </p>
 
             {/* Ticket Card Details */}
@@ -237,12 +286,22 @@ export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPay
               </div>
             </div>
 
-            <button
-              onClick={onClose}
-              className="mt-6 w-full py-3 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-sm transition-colors shadow-lg shadow-orange-600/30"
-            >
-              Close & View in Dashboard
-            </button>
+            <div className="mt-6 flex gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadReceipt}
+                className="flex-1 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" /> Receipt
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 py-3 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-sm transition-colors shadow-lg shadow-orange-600/30"
+              >
+                Close
+              </button>
+            </div>
           </div>
         )}
 

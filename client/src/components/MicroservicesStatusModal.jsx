@@ -123,7 +123,11 @@ export default function MicroservicesStatusModal({ isOpen, onClose }) {
               <Clock className="w-3.5 h-3.5 text-purple-400" /> Gateway Uptime
             </div>
             <div className="text-sm font-semibold text-white">
-              {healthData?.uptime ? `${Math.round(healthData.uptime)}s active` : 'Active'}
+              {healthData?.uptimeSeconds !== undefined
+                ? `${Math.round(healthData.uptimeSeconds)}s active`
+                : healthData?.uptime !== undefined
+                  ? `${Math.round(healthData.uptime)}s active`
+                  : 'Offline / Checking'}
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">Node.js ES Modules</div>
           </div>
@@ -133,8 +137,24 @@ export default function MicroservicesStatusModal({ isOpen, onClose }) {
         <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
           {servicesList.map((svc) => {
             const liveInfo = healthData?.services?.[svc.key];
-            const isUp = liveInfo?.status === 'UP' || liveInfo?.status === undefined;
-            const latency = liveInfo?.latencyMs !== undefined ? `${liveInfo.latencyMs} ms` : '3 ms';
+            const status = liveInfo?.status || 'UNKNOWN';
+            const isUp = status === 'UP';
+            const isDegraded = status === 'DEGRADED';
+            const dotClass = isUp
+              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]'
+              : isDegraded
+                ? 'bg-amber-400'
+                : status === 'DOWN'
+                  ? 'bg-rose-500'
+                  : 'bg-slate-500';
+            const textClass = isUp
+              ? 'text-emerald-400'
+              : isDegraded
+                ? 'text-amber-400'
+                : status === 'DOWN'
+                  ? 'text-rose-400'
+                  : 'text-slate-400';
+            const latency = liveInfo?.latencyMs !== undefined ? `${liveInfo.latencyMs} ms` : '—';
 
             return (
               <div
@@ -142,7 +162,7 @@ export default function MicroservicesStatusModal({ isOpen, onClose }) {
                 className="p-3 rounded-xl bg-slate-800/40 hover:bg-slate-800/70 border border-slate-700/40 transition-colors flex items-center justify-between"
               >
                 <div className="flex items-center gap-3">
-                  <div className={`w-2.5 h-2.5 rounded-full ${isUp ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse' : 'bg-rose-500'}`} />
+                  <div className={`w-2.5 h-2.5 rounded-full ${dotClass}`} />
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-sm text-white">{svc.name}</span>
@@ -156,10 +176,12 @@ export default function MicroservicesStatusModal({ isOpen, onClose }) {
 
                 <div className="text-right">
                   <div className="flex items-center gap-1.5 justify-end">
-                    <span className="text-xs font-medium text-emerald-400">UP</span>
+                    <span className={`text-xs font-medium ${textClass}`}>{status}</span>
                     <span className="text-[11px] font-mono text-slate-400">({latency})</span>
                   </div>
-                  <div className="text-[10px] text-slate-500 font-mono mt-0.5">SQLite / Async Engine</div>
+                  <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                    {liveInfo?.error ? 'Unreachable' : 'Real Probe'}
+                  </div>
                 </div>
               </div>
             );

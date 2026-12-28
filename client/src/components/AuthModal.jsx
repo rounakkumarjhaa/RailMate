@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { User, Phone, Mail, Lock, ShieldCheck, Coins, Users, Plus, CheckCircle, X, ArrowRight } from 'lucide-react';
 import { api } from '../services/api';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogout }) {
+  useModalAccessibility(isOpen, onClose);
   const [tab, setTab] = useState('otp'); // 'otp' | 'login' | 'register'
   const [phone, setPhone] = useState('9876543210');
   const [otpSent, setOtpSent] = useState(false);
@@ -104,12 +106,22 @@ export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogo
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-      <div className="bg-slate-900 border border-slate-700/60 rounded-2xl max-w-lg w-full p-6 shadow-2xl overflow-hidden relative animate-in fade-in zoom-in-95 duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Account authentication and profile"
+    >
+      <div
+        className="bg-slate-900 border border-slate-700/60 rounded-2xl max-w-lg w-full p-6 shadow-2xl overflow-hidden relative animate-in fade-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label="Close modal"
           className="absolute top-4 right-4 p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors"
         >
           <X className="w-4 h-4" />

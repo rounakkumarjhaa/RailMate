@@ -7,8 +7,13 @@ import {
 import { api } from '../services/api';
 import { humanVoice } from '../services/humanVoice';
 import { soundService } from '../services/soundService';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) {
+  useModalAccessibility(isOpen, () => {
+    humanVoice.stop();
+    onClose?.();
+  });
   const [selectedLang, setSelectedLang] = useState('hi-IN');
   const [isListening, setIsListening] = useState(false);
   const [queryText, setQueryText] = useState('');
@@ -304,10 +309,22 @@ export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-md">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-md"
+      onClick={() => {
+        humanVoice.stop();
+        onClose?.();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="AI voice and chat assistant"
+    >
       
       {/* High-tech Cyber Terminal Outer Shell */}
-      <div className="bg-slate-950 border border-emerald-500/30 rounded-3xl max-w-2xl w-full shadow-[0_0_60px_rgba(16,185,129,0.18)] relative overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
+      <div
+        className="bg-slate-950 border border-emerald-500/30 rounded-3xl max-w-2xl w-full shadow-[0_0_60px_rgba(16,185,129,0.18)] relative overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Futuristic scanline / grid texture overlay */}
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_80%_at_50%_-10%,rgba(16,185,129,0.12),rgba(0,0,0,0))] pointer-events-none" />

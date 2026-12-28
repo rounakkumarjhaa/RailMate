@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Share2, Battery, Gauge, MapPin, ShieldAlert, CheckCircle2, MessageCircle, Copy, Check, X, AlertTriangle } from 'lucide-react';
 import { api } from '../services/api';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 export default function JourneyShareModal({ isOpen, onClose, trainInfo, user }) {
+  useModalAccessibility(isOpen, onClose);
   const [shareData, setShareData] = useState(null);
   const [copied, setCopied] = useState(false);
   const [sosTriggered, setSosTriggered] = useState(false);
@@ -67,12 +69,22 @@ export default function JourneyShareModal({ isOpen, onClose, trainInfo, user }) 
   const journey = shareData?.journey;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
-      <div className="bg-slate-900 border border-slate-700/60 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Share live journey with family"
+    >
+      <div
+        className="bg-slate-900 border border-slate-700/60 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label="Close share journey modal"
           className="absolute top-4 right-4 p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors"
         >
           <X className="w-4 h-4" />

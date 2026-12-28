@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { QrCode, CheckCircle2, Clock, ShieldCheck, ArrowRight, X, ExternalLink, Sparkles, Copy, Check } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { api } from '../services/api';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPaymentSuccess }) {
+  useModalAccessibility(isOpen, onClose);
   const [timeLeft, setTimeLeft] = useState(300); // 5 mins
   const [copied, setCopied] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -68,12 +70,22 @@ export default function UpiPaymentModal({ isOpen, onClose, bookingDetails, onPay
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
-      <div className="bg-slate-900 border border-slate-700/60 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="UPI test-mode payment checkout"
+    >
+      <div
+        className="bg-slate-900 border border-slate-700/60 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label="Close payment modal"
           className="absolute top-4 right-4 p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors"
         >
           <X className="w-4 h-4" />

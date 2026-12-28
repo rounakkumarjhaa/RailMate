@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Search, Train, Calendar, User, ArrowRight, ShieldCheck, Zap, CreditCard, ChevronRight, CheckCircle2, ArrowLeftRight, Check, Sparkles, MapPin, Building, Info, Flame, ThumbsUp, X } from 'lucide-react';
 import { api } from '../services/api';
 import stationService from '../services/stationService';
+import { useToast } from './ui/ToastContext';
+import DataSourceBadge from './ui/DataSourceBadge';
 
 const POPULAR_CHIPS = [
   { code: 'GZB', name: 'Ghaziabad' },
@@ -42,7 +44,9 @@ export const formatTo12Hour = (timeStr) => {
 };
 
 export default function TicketBookingPortal({ user, onOpenUpiModal }) {
+  const { showToast } = useToast();
   const [allStations, setAllStations] = useState([]);
+  const [searchMeta, setSearchMeta] = useState({ isLiveData: null, apiProvider: '' });
   const [fromStation, setFromStation] = useState('GZB');
   const [fromInputText, setFromInputText] = useState('Ghaziabad Junction (GZB)');
   const [showFromDropdown, setShowFromDropdown] = useState(false);
@@ -97,6 +101,7 @@ export default function TicketBookingPortal({ user, onOpenUpiModal }) {
       const data = await api.searchTrains(fromStation, toStation, journeyDate);
       if (data.trains) {
         setTrains(data.trains);
+        setSearchMeta({ isLiveData: data.isLiveData ?? null, apiProvider: data.apiProvider || '' });
         if (data.trains.length > 0) {
           setSelectedTrain(data.trains[0]);
           const availableClass = Object.keys(data.trains[0].availability || {})[0] || '3A';
@@ -180,10 +185,18 @@ export default function TicketBookingPortal({ user, onOpenUpiModal }) {
   const handleProceedToUpi = async () => {
     if (!selectedTrain) return;
 
+    const invalidPassenger = bookingPassengers.find(
+      (p) => !p.name || p.name.trim().length < 2 || Number(p.age) < 1 || Number(p.age) > 120
+    );
+    if (invalidPassenger) {
+      showToast('Please enter a valid name and age (1-120) for every passenger.', 'warning');
+      return;
+    }
+
     const baseFarePerPerson = selectedTrain.fares?.[selectedClass] || 1750;
 
     const bookingPayload = {
-      userId: user?.id || 'usr_demo_101',
+      userId: user?.id || 'usr_guest',
       trainNumber: selectedTrain.number,
       trainName: selectedTrain.name,
       fromCode: fromStation,
@@ -199,9 +212,11 @@ export default function TicketBookingPortal({ user, onOpenUpiModal }) {
       const result = await api.createBooking(bookingPayload);
       if (result.success) {
         onOpenUpiModal(result);
+      } else {
+        showToast(result.error || 'Could not create booking draft.', 'error');
       }
     } catch (err) {
-      alert('Failed to initiate booking. Check gateway status.');
+      showToast('Failed to initiate test booking. Check API Gateway status.', 'error');
     }
   };
 
@@ -212,7 +227,18 @@ export default function TicketBookingPortal({ user, onOpenUpiModal }) {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           <div>
             <h2 className="text-2xl font-bold text-white">Search & Reserve Train Seats</h2>
-            <p className="text-xs text-slate-400 mt-1">Instant ticket reservation with zero gateway fees & direct UPI checkout</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Smart booking workflow in safe test mode — no real IRCTC tickets issued or real money charged.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {searchMeta.isLiveData !== null && (
+              <DataSourceBadge
+                mode={searchMeta.isLiveData ? 'live' : 'simulated'}
+                label={searchMeta.isLiveData ? 'Live ConfirmTkt Feed' : 'Local Fallback Catalog'}
+              />
+            )}
+            <DataSourceBadge mode="test" label="Test Checkout" />
           </div>
         </div>
 

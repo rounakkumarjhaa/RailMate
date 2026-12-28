@@ -2,6 +2,31 @@ import { offlineStorage } from './offlineStorage';
 
 const API_BASE = '/api';
 
+export function getAuthToken() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem('railmate_auth_token') : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (token) localStorage.setItem('railmate_auth_token', token);
+    else localStorage.removeItem('railmate_auth_token');
+  } catch {}
+}
+
+function authHeaders(extra = {}) {
+  const token = getAuthToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  };
+}
+
 export const api = {
   // System Health
   async getHealth() {
@@ -46,6 +71,37 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, email, phone, password })
+    });
+    return await res.json();
+  },
+
+  async getCurrentUser() {
+    const res = await fetch(`${API_BASE}/auth/me`, { headers: authHeaders() });
+    return await res.json();
+  },
+
+  async updateProfile(userId, name) {
+    const res = await fetch(`${API_BASE}/auth/profile/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ name }),
+    });
+    return await res.json();
+  },
+
+  async savePassenger(passenger) {
+    const res = await fetch(`${API_BASE}/auth/passengers`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(passenger),
+    });
+    return await res.json();
+  },
+
+  async deletePassenger(passengerId) {
+    const res = await fetch(`${API_BASE}/auth/passengers/${encodeURIComponent(passengerId)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
     });
     return await res.json();
   },
@@ -150,7 +206,7 @@ export const api = {
   async verifyUpiPayment(bookingId, upiRefNo, paymentMethod) {
     const res = await fetch(`${API_BASE}/booking/upi/verify-payment`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify({ bookingId, upiRefNo, paymentMethod })
     });
     const data = await res.json();
@@ -158,6 +214,25 @@ export const api = {
       await offlineStorage.saveOfflineTicket(data.ticket);
     }
     return data;
+  },
+
+  async getUserBookings(userId) {
+    try {
+      const res = await fetch(`${API_BASE}/booking/user-bookings/${encodeURIComponent(userId)}`, {
+        headers: authHeaders(),
+      });
+      return await res.json();
+    } catch (e) {
+      return { success: false, bookings: [], error: e.message };
+    }
+  },
+
+  async cancelBooking(bookingId) {
+    const res = await fetch(`${API_BASE}/booking/cancel/${encodeURIComponent(bookingId)}`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    return await res.json();
   },
 
   // Food Ordering
@@ -176,8 +251,18 @@ export const api = {
   },
 
   async trackFoodOrder(orderId) {
-    const res = await fetch(`${API_BASE}/food/order/${orderId}`);
+    const res = await fetch(`${API_BASE}/food/order/${encodeURIComponent(orderId)}`);
     return await res.json();
+  },
+
+  async getFoodOrders(pnr = '') {
+    try {
+      const qs = pnr ? `?pnr=${encodeURIComponent(pnr)}` : '';
+      const res = await fetch(`${API_BASE}/food/orders${qs}`);
+      return await res.json();
+    } catch (e) {
+      return { success: false, orders: [] };
+    }
   },
 
   // Destinations & Google Places

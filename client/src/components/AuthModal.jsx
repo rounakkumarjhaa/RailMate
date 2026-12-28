@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { User, Phone, Mail, Lock, ShieldCheck, Coins, Users, Plus, CheckCircle, X, ArrowRight } from 'lucide-react';
-import { api } from '../services/api';
+import { User, Phone, Mail, Lock, ShieldCheck, Coins, Users, Plus, Trash2, X, ArrowRight } from 'lucide-react';
+import { api, setAuthToken } from '../services/api';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { useToast } from './ui/ToastContext';
 
 export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogout }) {
   useModalAccessibility(isOpen, onClose);
+  const { showToast } = useToast();
   const [tab, setTab] = useState('otp'); // 'otp' | 'login' | 'register'
   const [phone, setPhone] = useState('9876543210');
   const [otpSent, setOtpSent] = useState(false);
@@ -35,9 +37,13 @@ export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogo
       const data = await api.sendOtp(phone);
       if (data.success) {
         setOtpSent(true);
-        setDevOtp(data.devOtp || '123456');
-        setOtp(data.devOtp || '123456'); // auto-fill for testing ease
-        setSuccessMsg(`OTP sent to +91 ${phone}!`);
+        setDevOtp(data.devOtp || null);
+        setOtp('');
+        setSuccessMsg(
+          data.devOtp
+            ? `Dev test OTP generated for +91 ${phone}.`
+            : `OTP request sent to +91 ${phone}.`
+        );
       } else {
         setError(data.error || 'Failed to send OTP');
       }
@@ -48,6 +54,53 @@ export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogo
     }
   };
 
+  const handleAddPassenger = async (e) => {
+    e.preventDefault();
+    if (!newPassName.trim() || !newPassAge) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.savePassenger({
+        name: newPassName.trim(),
+        age: Number(newPassAge),
+        gender: newPassGender,
+        berthPreference: newPassBerth,
+      });
+      if (data.success && data.passenger) {
+        onAuthSuccess({
+          ...user,
+          passengers: [...(user.passengers || []), data.passenger],
+        });
+        setNewPassName('');
+        setNewPassAge('');
+        showToast('Co-passenger saved.', 'success');
+      } else {
+        setError(data.error || 'Sign in with password or OTP to save passengers.');
+      }
+    } catch {
+      setError('Failed to save passenger');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeletePassenger = async (passId) => {
+    try {
+      const data = await api.deletePassenger(passId);
+      if (data.success) {
+        onAuthSuccess({
+          ...user,
+          passengers: (user.passengers || []).filter((p) => p.id !== passId),
+        });
+        showToast('Co-passenger removed.', 'info');
+      } else {
+        setError(data.error || 'Unable to remove passenger.');
+      }
+    } catch {
+      setError('Failed to delete passenger.');
+    }
+  };
+
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -55,7 +108,9 @@ export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogo
     try {
       const data = await api.verifyOtp(phone, otp);
       if (data.success && data.user) {
+        if (data.token) setAuthToken(data.token);
         onAuthSuccess(data.user);
+        showToast(`Welcome back, ${data.user.name}!`, 'success');
         onClose();
       } else {
         setError(data.error || 'Invalid OTP');
@@ -74,7 +129,9 @@ export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogo
     try {
       const data = await api.login(email, password);
       if (data.success && data.user) {
+        if (data.token) setAuthToken(data.token);
         onAuthSuccess(data.user);
+        showToast(`Signed in as ${data.user.name}`, 'success');
         onClose();
       } else {
         setError(data.error || 'Invalid credentials');
@@ -93,7 +150,9 @@ export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogo
     try {
       const data = await api.register(name, email, phone, password);
       if (data.success && data.user) {
+        if (data.token) setAuthToken(data.token);
         onAuthSuccess(data.user);
+        showToast('Account created! +250 RailCoins added.', 'success');
         onClose();
       } else {
         setError(data.error || 'Registration failed');
@@ -151,27 +210,98 @@ export default function AuthModal({ isOpen, onClose, user, onAuthSuccess, onLogo
               <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-orange-400" /> Saved Co-Passengers for 1-Click Booking
               </h4>
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {(user.passengers || [
-                  { id: 'p1', name: 'Rajesh Kumar Sharma', age: 34, gender: 'Male', berth_preference: 'Lower' },
-                  { id: 'p2', name: 'Pooja Sharma', age: 31, gender: 'Female', berth_preference: 'Lower' }
-                ]).map((p, idx) => (
-                  <div key={idx} className="p-2.5 rounded-xl bg-slate-800/50 border border-slate-700/40 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="font-semibold text-slate-200">{p.name}</span>
-                      <span className="text-slate-400 ml-2">({p.age} yrs, {p.gender})</span>
+              <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                {(user.passengers || []).length === 0 ? (
+                  <p className="text-xs text-slate-500 py-2">No saved co-passengers yet.</p>
+                ) : (
+                  (user.passengers || []).map((p) => (
+                    <div key={p.id} className="p-2.5 rounded-xl bg-slate-800/50 border border-slate-700/40 flex items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-semibold text-slate-200">{p.name}</span>
+                        <span className="text-slate-400 ml-2">({p.age} yrs, {p.gender})</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-slate-700 text-orange-300 text-[11px]">
+                          {p.berth_preference || p.berthPreference || 'No Preference'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePassenger(p.id)}
+                          aria-label={`Remove ${p.name}`}
+                          className="p-1 rounded-lg text-rose-400 hover:bg-rose-500/15 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded bg-slate-700 text-orange-300 text-[11px]">
-                      {p.berth_preference || 'Lower'}
-                    </span>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
+
+              <form onSubmit={handleAddPassenger} className="mt-3 pt-3 border-t border-slate-800 grid grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={newPassName}
+                  onChange={(e) => setNewPassName(e.target.value)}
+                  placeholder="Full name"
+                  className="col-span-5 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white focus:outline-none focus:border-orange-500"
+                />
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  max="120"
+                  value={newPassAge}
+                  onChange={(e) => setNewPassAge(e.target.value)}
+                  placeholder="Age"
+                  className="col-span-2 px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white focus:outline-none focus:border-orange-500"
+                />
+                <select
+                  value={newPassGender}
+                  onChange={(e) => setNewPassGender(e.target.value)}
+                  aria-label="Passenger gender"
+                  className="col-span-3 px-1.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white focus:outline-none"
+                >
+                  <option>Male</option>
+                  <option>Female</option>
+                  <option>Other</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  aria-label="Add saved passenger"
+                  className="col-span-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-white flex items-center justify-center transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <select
+                  value={newPassBerth}
+                  onChange={(e) => setNewPassBerth(e.target.value)}
+                  aria-label="Berth preference"
+                  className="col-span-12 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300 focus:outline-none"
+                >
+                  <option>No Preference</option>
+                  <option>Lower</option>
+                  <option>Middle</option>
+                  <option>Upper</option>
+                  <option>Side Lower</option>
+                  <option>Side Upper</option>
+                </select>
+              </form>
+              {error && (
+                <div className="mt-2 p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-[11px]">
+                  {error}
+                </div>
+              )}
             </div>
 
             <div className="pt-4 border-t border-slate-800 flex items-center justify-between">
               <button
-                onClick={onLogout}
+                onClick={() => {
+                  setAuthToken(null);
+                  onLogout();
+                }}
                 className="text-xs text-rose-400 hover:text-rose-300 font-medium transition-colors"
               >
                 Sign Out of RailMate

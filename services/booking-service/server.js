@@ -56,6 +56,10 @@ db.exec(`
     upi_ref_no TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings(user_id);
+  CREATE INDEX IF NOT EXISTS idx_bookings_pnr ON bookings(pnr);
+  CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings(payment_status);
 `);
 
 // Transparent Heuristic Waiting-List Confirmation Estimator
@@ -246,43 +250,54 @@ app.post('/predict-probability', (req, res) => {
   res.json({ success: true, ...prediction });
 });
 
-// Create booking draft
-app.post('/create-booking', (req, res) => {
+// Create booking draft (Safe Test Mode — NOT connected to live IRCTC reservation API)
+app.post('/create-booking', optionalAuth, (req, res) => {
   try {
-    const {
-      userId = 'usr_guest',
-      trainNumber = '12952',
-      trainName = 'New Delhi - Mumbai Central Tejas Rajdhani',
-      fromCode = 'NDLS',
-      toCode = 'MMCT',
-      journeyDate = new Date().toISOString().split('T')[0],
-      journeyClass = '3A',
-      quota = 'General',
-      passengers = [
-        { name: 'Traveler 1', age: 30, gender: 'Male', berth: 'Lower' }
-      ],
-      baseFare = 1750
-    } = req.body;
+    const body = req.body || {};
+    const userId = req.user?.sub || cleanString(body.userId || 'usr_guest', 64);
+    const trainNumber = cleanString(String(body.trainNumber || '12952'), 10);
+    const trainName = cleanString(body.trainName || `Train ${trainNumber}`, 140);
+    const fromCode = cleanString(body.fromCode || 'NDLS', 10).toUpperCase();
+    const toCode = cleanString(body.toCode || 'MMCT', 10).toUpperCase();
+    const journeyDate = cleanString(body.journeyDate || new Date().toISOString().split('T')[0], 20);
+    const journeyClass = cleanString(body.journeyClass || '3A', 10).toUpperCase();
+    const quota = cleanString(body.quota || 'General', 30);
+    const rawPassengers = Array.isArray(body.passengers) ? body.passengers : [];
+    const baseFare = parseNonNegativeNumber(body.baseFare, 1750, { min: 1, max: 100000 });
 
-    const passengerCount = Math.max(1, passengers.length);
+    if (rawPassengers.length === 0 || rawPassengers.length > 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'Provide between 1 and 6 passengers per booking.',
+        code: 'INVALID_PASSENGERS',
+      });
+    }
+
+    const passengers = rawPassengers.map((p, idx) => ({
+      name: cleanString(p?.name || `Traveler ${idx + 1}`, 80),
+      age: parsePositiveInt(p?.age, 30, { min: 1, max: 120 }),
+      gender: cleanString(p?.gender || 'Unspecified', 20),
+      berth: cleanString(p?.berth || 'No Preference', 30),
+      meal: cleanString(p?.meal || 'Veg', 20),
+    }));
+
+    const passengerCount = passengers.length;
     const totalBaseFare = baseFare * passengerCount;
-    const convenienceFee = 17.70; // standard IRCTC PG fee
-    const gst = Math.round(totalBaseFare * 0.05); // 5% GST on AC travel
-    const totalAmount = totalBaseFare + convenienceFee + gst;
+    const convenienceFee = 17.7;
+    const gst = Math.round(totalBaseFare * 0.05);
+    const totalAmount = Number((totalBaseFare + convenienceFee + gst).toFixed(2));
 
-    // Generate unique Indian Railways 10-digit PNR
-    const pnr = '28' + Math.floor(10000000 + Math.random() * 90000000).toString().slice(0, 8);
+    // Prefix demo PNRs clearly with 99 so they cannot be confused with real CRIS PNRs
+    const pnr = '99' + String(crypto.randomInt(10000000, 100000000));
     const bookingId = 'bkg_' + crypto.randomUUID().slice(0, 8);
 
-    const insertStmt = db.prepare(`
+    db.prepare(`
       INSERT INTO bookings (
         id, pnr, user_id, train_number, train_name, from_code, to_code,
         journey_date, journey_class, quota, passengers_json,
         base_fare, convenience_fee, gst, total_amount, payment_status
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    insertStmt.run(
+    `).run(
       bookingId,
       pnr,
       userId,
@@ -301,29 +316,30 @@ app.post('/create-booking', (req, res) => {
       'PENDING'
     );
 
-    // Standard NPCI UPI URI specifications
-    const upiPayee = 'railmate.irctc@icici';
-    const upiPayeeName = 'RailMate IRCTC Partner';
-    const upiTxnRef = 'TXN' + Date.now();
-    const upiUri = `upi://pay?pa=${upiPayee}&pn=${encodeURIComponent(upiPayeeName)}&am=${totalAmount.toFixed(2)}&cu=INR&tr=${upiTxnRef}&tn=${encodeURIComponent(`Booking PNR ${pnr}`)}`;
-
+    const upiPayeeName = 'RailMate TEST MODE Demo';
+    const upiTxnRef = 'TEST' + Date.now();
+    const upiUri = `upi://pay?pa=${UPI_PAYEE}&pn=${encodeURIComponent(upiPayeeName)}&am=${totalAmount.toFixed(2)}&cu=INR&tr=${upiTxnRef}&tn=${encodeURIComponent(`TEST Booking ${pnr}`)}`;
     const qrSvg = generateUpiQrSvg(upiUri);
 
     res.status(201).json({
       success: true,
+      testMode: true,
       bookingId,
       pnr,
+      disclaimer: 'Safe test-mode booking draft. No real IRCTC seat is reserved and no real money should be sent.',
       fareSummary: {
         passengers: passengerCount,
         baseFarePerPerson: baseFare,
         totalBaseFare,
         convenienceFee,
         gst,
-        totalAmount
+        totalAmount,
       },
       payment: {
         status: 'PENDING',
-        upiPayee,
+        testMode: true,
+        isDecorativePreviewQr: true,
+        upiPayee: UPI_PAYEE,
         upiPayeeName,
         upiTxnRef,
         upiUri,
@@ -333,52 +349,57 @@ app.post('/create-booking', (req, res) => {
           { name: 'PhonePe', icon: 'phonepe', uri: upiUri },
           { name: 'Paytm UPI', icon: 'paytm', uri: upiUri },
           { name: 'BHIM NPCI', icon: 'bhim', uri: upiUri },
-          { name: 'CRED UPI', icon: 'cred', uri: upiUri }
-        ]
-      }
+          { name: 'CRED UPI', icon: 'cred', uri: upiUri },
+        ],
+      },
     });
   } catch (err) {
-    console.error('Create booking error:', err);
-    res.status(500).json({ error: 'Failed to create booking draft' });
+    logger.error('create_booking_failed', { error: err.message });
+    res.status(500).json({ success: false, error: 'Failed to create booking draft', code: 'BOOKING_ERROR' });
   }
 });
 
-// Verify Direct UPI Payment
-app.post('/upi/verify-payment', (req, res) => {
+// Verify Direct UPI Payment (SAFE TEST MODE — simulates checkout without charging or bank verification)
+app.post('/upi/verify-payment', optionalAuth, (req, res) => {
   try {
-    const { bookingId, upiRefNo, paymentMethod = 'UPI_QR' } = req.body;
+    const bookingId = cleanString(req.body?.bookingId || '', 40);
+    const upiRefNo = cleanString(req.body?.upiRefNo || '', 60);
+    const paymentMethod = cleanString(req.body?.paymentMethod || 'UPI_TEST_MODE', 40);
     if (!bookingId) {
-      return res.status(400).json({ error: 'Booking ID is required' });
+      return res.status(400).json({ success: false, error: 'Booking ID is required', code: 'MISSING_BOOKING_ID' });
     }
 
     const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
     if (!booking) {
-      return res.status(404).json({ error: 'Booking not found' });
+      return res.status(404).json({ success: false, error: 'Booking not found', code: 'BOOKING_NOT_FOUND' });
+    }
+    if (booking.payment_status === 'CANCELLED') {
+      return res.status(409).json({ success: false, error: 'Booking has already been cancelled.', code: 'BOOKING_CANCELLED' });
     }
 
-    const simulatedTxnId = 'UPI-' + crypto.randomUUID().slice(0, 12).toUpperCase();
-    const simulatedUpiRef = upiRefNo || ('REF' + Math.floor(100000000000 + Math.random() * 900000000000));
+    const simulatedTxnId = 'TEST-UPI-' + crypto.randomUUID().slice(0, 10).toUpperCase();
+    const simulatedUpiRef = upiRefNo || ('TESTREF' + crypto.randomInt(100000000, 999999999));
 
-    const updateStmt = db.prepare(`
-      UPDATE bookings 
+    db.prepare(`
+      UPDATE bookings
       SET payment_status = 'COMPLETED', payment_method = ?, upi_txn_id = ?, upi_ref_no = ?
       WHERE id = ?
-    `);
-    updateStmt.run(paymentMethod, simulatedTxnId, simulatedUpiRef, bookingId);
+    `).run(paymentMethod, simulatedTxnId, simulatedUpiRef, bookingId);
 
-    // Assign realistic coaches & berths
     const passengers = JSON.parse(booking.passengers_json);
     const assignedPassengers = passengers.map((p, idx) => ({
       ...p,
-      coach: booking.journey_class === '1A' ? 'H1' : (booking.journey_class === '2A' ? 'A1' : 'B4'),
+      coach: booking.journey_class === '1A' ? 'H1' : booking.journey_class === '2A' ? 'A1' : 'B4',
       berthNumber: 21 + idx * 3,
       berthType: p.berth || (idx % 2 === 0 ? 'Lower' : 'Upper'),
-      status: 'CNF (Confirmed)'
+      status: 'TEST-CNF (Simulated)',
     }));
 
     res.json({
       success: true,
-      message: 'Direct UPI Payment verified! Ticket is CONFIRMED.',
+      testMode: true,
+      isSimulatedPayment: true,
+      message: 'Test-mode payment simulated successfully. No real money was charged and no live IRCTC ticket was issued.',
       ticket: {
         bookingId: booking.id,
         pnr: booking.pnr,
@@ -391,36 +412,69 @@ app.post('/upi/verify-payment', (req, res) => {
         quota: booking.quota,
         paymentStatus: 'COMPLETED',
         paymentMethod,
+        testMode: true,
         upiTxnId: simulatedTxnId,
         upiRefNo: simulatedUpiRef,
         totalPaid: booking.total_amount,
         passengers: assignedPassengers,
-        barcode: `*IRCTC-${booking.pnr}*`,
-        bookedAt: new Date().toISOString()
-      }
+        barcode: `*RAILMATE-TEST-${booking.pnr}*`,
+        bookedAt: new Date().toISOString(),
+      },
     });
   } catch (err) {
-    console.error('UPI verify error:', err);
-    res.status(500).json({ error: 'Payment verification failed' });
+    logger.error('upi_verify_failed', { error: err.message });
+    res.status(500).json({ success: false, error: 'Payment simulation failed', code: 'PAYMENT_ERROR' });
   }
+});
+
+// Cancel a booking draft or test ticket
+app.post('/cancel/:bookingId', optionalAuth, (req, res) => {
+  const bookingId = cleanString(req.params.bookingId, 40);
+  const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+  if (!booking) {
+    return res.status(404).json({ success: false, error: 'Booking not found', code: 'BOOKING_NOT_FOUND' });
+  }
+  if (req.user && booking.user_id !== req.user.sub) {
+    return res.status(403).json({ success: false, error: 'Forbidden: cannot cancel another user booking.', code: 'FORBIDDEN' });
+  }
+  if (booking.payment_status === 'CANCELLED') {
+    return res.status(409).json({ success: false, error: 'Booking is already cancelled.', code: 'ALREADY_CANCELLED' });
+  }
+  db.prepare(`UPDATE bookings SET payment_status = 'CANCELLED' WHERE id = ?`).run(bookingId);
+  res.json({
+    success: true,
+    bookingId,
+    pnr: booking.pnr,
+    paymentStatus: 'CANCELLED',
+    testMode: true,
+    message: 'Test booking cancelled.',
+  });
 });
 
 // User bookings history
-app.get('/user-bookings/:userId', (req, res) => {
+app.get('/user-bookings/:userId', optionalAuth, (req, res) => {
   try {
-    const list = db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC').all(req.params.userId);
+    if (req.user && req.user.sub !== req.params.userId) {
+      return res.status(403).json({ success: false, error: 'Forbidden', code: 'FORBIDDEN' });
+    }
+    const list = db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').all(req.params.userId);
     res.json({
       success: true,
-      bookings: list.map(b => ({
+      testMode: true,
+      bookings: list.map((b) => ({
         ...b,
-        passengers: JSON.parse(b.passengers_json)
-      }))
+        passengers: JSON.parse(b.passengers_json),
+      })),
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to retrieve bookings' });
+    logger.error('user_bookings_failed', { error: err.message });
+    res.status(500).json({ success: false, error: 'Failed to retrieve bookings', code: 'BOOKING_LIST_ERROR' });
   }
 });
 
+app.use(notFoundHandler);
+app.use(errorHandler(logger));
+
 app.listen(PORT, () => {
-  console.log(`[BOOKING-SERVICE] Running on port ${PORT}`);
+  logger.info('service_started', { port: PORT, paymentTestMode: PAYMENT_TEST_MODE });
 });

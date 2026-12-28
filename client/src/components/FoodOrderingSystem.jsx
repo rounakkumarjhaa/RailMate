@@ -1,17 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { Utensils, Star, Clock, ShoppingBag, CheckCircle, ChevronRight, MapPin, Tag, Plus, Minus, ArrowRight, X } from 'lucide-react';
 import { api } from '../services/api';
+import { useToast } from './ui/ToastContext';
+import DataSourceBadge from './ui/DataSourceBadge';
 
 export default function FoodOrderingSystem({ user }) {
+  const { showToast } = useToast();
   const [stationCode, setStationCode] = useState('KOTA');
   const [restaurants, setRestaurants] = useState([]);
   const [activeCategory, setActiveCategory] = useState('ALL'); // 'ALL' | 'VEG' | 'NON_VEG' | 'JAIN'
   const [cart, setCart] = useState({});
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
+  const [pnrInput, setPnrInput] = useState('2849102941');
+  const [trainNumberInput, setTrainNumberInput] = useState('12952');
   const [coachBerth, setCoachBerth] = useState('B4 - Berth 21');
   const [couponCode, setCouponCode] = useState('');
   const [couponDiscount, setCouponDiscount] = useState(0);
   const [activeOrder, setActiveOrder] = useState(null);
+  const [recentOrders, setRecentOrders] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const stations = [
@@ -39,6 +45,16 @@ export default function FoodOrderingSystem({ user }) {
   useEffect(() => {
     fetchRestaurants(stationCode);
   }, [stationCode]);
+
+  useEffect(() => {
+    api.getFoodOrders?.()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.orders)) {
+          setRecentOrders(res.orders.slice(0, 5));
+        }
+      })
+      .catch(() => {});
+  }, [activeOrder]);
 
   const handleAddToCart = (item) => {
     setCart((prev) => ({
@@ -70,34 +86,43 @@ export default function FoodOrderingSystem({ user }) {
   const applyCoupon = () => {
     if (couponCode.toUpperCase() === 'RAILMATE50') {
       setCouponDiscount(50);
+      showToast('Demo coupon RAILMATE50 applied (−₹50).', 'success');
     } else {
-      alert('Invalid coupon. Try RAILMATE50 for ₹50 off!');
+      showToast('Invalid coupon code. Try RAILMATE50 for ₹50 demo discount.', 'warning');
     }
   };
 
   const handlePlaceOrder = async () => {
     if (cartItems.length === 0) return;
+    if (!coachBerth.trim() || !pnrInput.trim() || !trainNumberInput.trim()) {
+      showToast('Please enter PNR, train number, and coach/berth details.', 'warning');
+      return;
+    }
 
     try {
       const orderPayload = {
-        pnr: '2849102941',
-        trainNumber: '12952',
+        pnr: pnrInput.trim(),
+        trainNumber: trainNumberInput.trim(),
         stationCode,
-        stationName: stations.find(s => s.code === stationCode)?.name || 'Kota Junction',
-        restaurantName: selectedRestaurant?.name || "Haldiram's",
+        stationName: stations.find((s) => s.code === stationCode)?.name || stationCode,
+        restaurantName: selectedRestaurant?.name || 'Station Partner',
         items: cartItems,
         totalAmount: grandTotal,
-        coachBerth,
-        customerPhone: user?.phone || '+91 98765 43210'
+        coachBerth: coachBerth.trim(),
+        customerPhone: user?.phone || '',
       };
 
       const result = await api.placeFoodOrder(orderPayload);
       if (result.success && result.order) {
         setActiveOrder(result.order);
         setCart({});
+        setCouponDiscount(0);
+        showToast('Test food order recorded (no live kitchen dispatched).', 'success');
+      } else {
+        showToast(result.error || 'Could not place order.', 'error');
       }
     } catch (e) {
-      alert('Failed to place order.');
+      showToast('Failed to place test food order.', 'error');
     }
   };
 
@@ -107,11 +132,14 @@ export default function FoodOrderingSystem({ user }) {
       <div className="glass-panel rounded-3xl p-6 relative overflow-hidden border border-slate-800">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold mb-2">
-              <Utensils className="w-3.5 h-3.5" /> Zomato & IRCTC e-Catering In-Seat Delivery
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold">
+                <Utensils className="w-3.5 h-3.5" /> In-Seat Meal Ordering
+              </div>
+              <DataSourceBadge mode="curated" label="Curated Demo Menu" />
             </div>
-            <h2 className="text-2xl font-bold text-white">Order Hot Food Delivered to Your Train Seat</h2>
-            <p className="text-xs text-slate-400">Synchronized with live train arrival ETA at upcoming platform stops</p>
+            <h2 className="text-2xl font-bold text-white">Order Food to Your Train Seat</h2>
+            <p className="text-xs text-slate-400">Preview menus by station and record test-mode seat delivery orders (no real restaurant dispatch).</p>
           </div>
 
           {/* Upcoming Station Selector */}
@@ -298,16 +326,40 @@ export default function FoodOrderingSystem({ user }) {
                   ))}
                 </div>
 
-                {/* Delivery Seat Input */}
-                <div className="pt-3 border-t border-slate-800">
-                  <label className="block text-[11px] font-medium text-slate-400 mb-1">Delivering to Coach & Berth</label>
-                  <input
-                    type="text"
-                    value={coachBerth}
-                    onChange={(e) => setCoachBerth(e.target.value)}
-                    placeholder="Coach B4 - Berth 21"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-orange-500"
-                  />
+                {/* Delivery Journey & Seat Inputs */}
+                <div className="pt-3 border-t border-slate-800 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-medium text-slate-400 mb-1">PNR</label>
+                      <input
+                        type="text"
+                        value={pnrInput}
+                        onChange={(e) => setPnrInput(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        placeholder="10-digit PNR"
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-orange-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-medium text-slate-400 mb-1">Train #</label>
+                      <input
+                        type="text"
+                        value={trainNumberInput}
+                        onChange={(e) => setTrainNumberInput(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                        placeholder="12952"
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-orange-500"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-400 mb-1">Delivering to Coach & Berth</label>
+                    <input
+                      type="text"
+                      value={coachBerth}
+                      onChange={(e) => setCoachBerth(e.target.value)}
+                      placeholder="Coach B4 - Berth 21"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
                 </div>
 
                 {/* Coupon Code */}
@@ -388,16 +440,29 @@ export default function FoodOrderingSystem({ user }) {
               <div className="space-y-2 text-xs">
                 <div className="flex items-center gap-2 text-emerald-400">
                   <div className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span>Kitchen Cooking Fresh Meal</span>
+                  <span>Test Order Recorded in SQLite</span>
                 </div>
-                <div className="flex items-center gap-2 text-amber-400 animate-pulse">
+                <div className="flex items-center gap-2 text-amber-300">
                   <div className="w-2 h-2 rounded-full bg-amber-400" />
-                  <span>Agent Standing at Platform 1A with Thermal Box</span>
+                  <span>No real restaurant dispatch (Demo Mode)</span>
                 </div>
-                <div className="flex items-center gap-2 text-slate-500">
-                  <div className="w-2 h-2 rounded-full bg-slate-700" />
-                  <span>Handover at Coach Door on Arrival</span>
-                </div>
+              </div>
+            </div>
+          )}
+
+          {recentOrders.length > 0 && (
+            <div className="glass-card rounded-3xl p-5 border border-slate-800 space-y-3">
+              <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Recent Test Orders</h4>
+              <div className="space-y-2 text-xs">
+                {recentOrders.map((ord) => (
+                  <div key={ord.id} className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-orange-400 font-bold truncate">{ord.id}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{ord.restaurant_name} · {ord.station_code}</div>
+                    </div>
+                    <span className="font-mono text-white font-semibold shrink-0">₹{ord.total_amount}</span>
+                  </div>
+                ))}
               </div>
             </div>
           )}

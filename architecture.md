@@ -1,68 +1,69 @@
 # RailMate: Microservices Architecture Blueprint
 
 ```
-                                 ┌──────────────────────────────────────────────┐
-                                 │          RailMate Web & PWA Client           │
-                                 │     (React 18, Tailwind CSS, Lucide Icons)   │
-                                 │     Port: 3000 | Offline SQLite Cache        │
-                                 └──────────────────────┬───────────────────────┘
-                                                        │
-                                            HTTP Proxy to /api/*
-                                                        │
-                                                        ▼
-                                 ┌──────────────────────────────────────────────┐
-                                 │          RailMate API Gateway                │
-                                 │     Port: 5050 (Express Reverse Proxy)       │
-                                 │     - Route Dispatch & Rate Limiting         │
-                                 │     - Central Health Heartbeat Monitor       │
-                                 │     - Resilient Fallback Handling            │
-                                 └───────┬──────┬──────┬──────┬──────┬───┬───┬───┘
-                                         │      │      │      │      │   │   │
-        ┌────────────────────────────────┘      │      │      │      │   │   └────────────────────────────────┐
-        ▼                                       ▼      ▼      ▼      ▼   ▼                                    ▼
-┌──────────────────┐                  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────────┐ ┌──────────────────┐
-│   Auth Service   │                  │ Railway  │ │ Booking  │ │   Food   │ │ Destina- │ │ Journey Sharing  │ │ Voice & Sarvam   │
-│   (Port 5001)    │                  │ Service  │ │ Service  │ │ Service  │ │  tions   │ │   (Port 5006)    │ │ AI Indic NLP     │
-│ - User Auth      │                  │ (Port    │ │ (Port    │ │ (Port    │ │ (Port    │ │ - Live GPS &     │ │   (Port 5007)    │
-│ - Mobile OTP     │                  │  5002)   │ │  5003)   │ │  5004)   │ │  5005)   │ │   Speed Telemetry│ │ - Sarvam Saaras   │
-│ - Saved Co-Pass. │                  │ - Where- │ │ - Seat   │ │ - Zomato │ │ - Google │ │ - WhatsApp Link  │ │   STT & Bulbul   │
-│ - RailCoins Club │                  │   IsMy-  │ │   Lock   │ │   e-Cater│ │   Places │ │ - Phone Battery % │ │   Regional TTS   │
-│ [auth.sqlite]    │                  │   Train  │ │ - Direct │ │ - Seat   │ │ - Photo  │ │ - RPF 139 SOS    │ │ - 9 Indic Langs  │
-└──────────────────┘                  │ - PNR    │ │   UPI QR │ │   Delivery││   Guides │ └──────────────────┘ └──────────────────┘
-                                      │   Confirm│ │ - ML WL  │ │ - Status │ │ - Check- │
-                                      │   Tkt    │ │   Prob.  │ │   Tracker│ │   lists  │
-                                      │[railway. │ │[booking. │ │[food.    │ └──────────┘
-                                      │ sqlite]  │ │ sqlite]  │ │ sqlite]  │
-                                      └──────────┘ └──────────┘ └──────────┘
+                        ┌──────────────────────────────────────────────┐
+                        │           RailMate Web & PWA Client          │
+                        │   React 18 • Vite 6 • Tailwind CSS • PWA SW  │
+                        │   Port: 3000 | IndexedDB Offline Cache       │
+                        └──────────────────────┬───────────────────────┘
+                                               │
+                                   HTTP Proxy /api/*
+                                               │
+                                               ▼
+                        ┌──────────────────────────────────────────────┐
+                        │             RailMate API Gateway             │
+                        │   Port: 5050 | Express Reverse Proxy         │
+                        │   - Rate Limiting & Security Headers         │
+                        │   - Request ID Propagation & JSON Logging    │
+                        │   - Upstream Timeouts & Health Aggregation   │
+                        └──┬──────┬──────┬──────┬──────┬──────┬────┬───┘
+                           │      │      │      │      │      │    │
+    ┌──────────────────────┘      │      │      │      │      │    └───────────────────────┐
+    ▼                             ▼      ▼      ▼      ▼      ▼                            ▼
+┌────────────────┐  ┌──────────────┐ ┌───────────┐ ┌────────┐ ┌──────────┐ ┌──────────────┐ ┌──────────────┐
+│ Auth Service   │  │ Railway Svc  │ │ Booking   │ │ Food   │ │ Dest.    │ │ Journey Svc  │ │ Voice AI Svc │
+│ Port 5001      │  │ Port 5002    │ │ Port 5003 │ │ 5004   │ │ 5005     │ │ Port 5006    │ │ Port 5007    │
+│ - scrypt KDF   │  │ - 9k+ Stns   │ │ - WL Calc │ │ - Menu │ │ - Places │ │ - Share Link │ │ - Intent NLU │
+│ - HMAC Tokens  │  │ - Live/Demo  │ │ - Test UPI│ │ - 404s │ │ - Amen.  │ │ - SOS Info   │ │ - Optional   │
+│ - OTP + CRUD   │  │   Labels     │ │ - Cancel  │ │ - Hist │ │ - Curated│ │ - Persistence│ │   LLM Keys   │
+│ [auth.sqlite]  │  │[railway.db]  │ │[booking]  │ │[food]  │ │ [static] │ │ [saved JSON] │ │ [env-gated]  │
+└────────────────┘  └──────────────┘ └───────────┘ └────────┘ └──────────┘ └──────────────┘ └──────────────┘
 ```
 
 ---
 
-## Service Registry & Ports
+## Shared Backend Infrastructure (`services/shared/`)
 
-| Service Name | Port | Database | Primary External Integrations / APIs |
-| :--- | :--- | :--- | :--- |
-| **API Gateway** | `5050` | In-memory route table | Reverse proxy routing, rate-limit, health aggregation |
-| **Auth Service** | `5001` | `auth.sqlite` | SMS OTP simulation, JWT authentication, user profiles |
-| **Railway Service** | `5002` | `railway.sqlite` | Where Is My Train API, ConfirmTkt API, IRCTC timetable |
-| **Booking Service** | `5003` | `booking.sqlite` | NPCI UPI Deep Links (`upi://pay`), QR Code, ML probability |
-| **Food Service** | `5004` | `food.sqlite` | Zomato API, Swiggy, IRCTC e-Catering station catalog |
-| **Destination Service** | `5005` | Static / JSON | Google Places API, high-res photography CDN |
-| **Journey Service** | `5006` | In-memory + SSE | Live GPS telemetry broadcaster, WhatsApp API, RPF 139 |
-| **Voice AI Service** | `5007` | Sarvam AI REST | Sarvam Saaras STT, Bulbul TTS, Indic NLU intent engine |
-| **Client Frontend** | `3000` | SQLite / IndexedDB | WebAssembly SQLite, React 18, Tailwind CSS, Lucide |
+| Module | Responsibility |
+| --- | --- |
+| `config.js` | Zero-dependency `.env` loader, CORS origin parser, centralized service port registry |
+| `logger.js` | Structured JSON logger with configurable `LOG_LEVEL` and HTTP request logging middleware |
+| `errors.js` | `AppError` class, JSON parse guard, standardized `404` and error-handling middleware |
+| `response.js` | Consistent `sendSuccess`, `sendError`, and `buildHealthPayload` response helpers |
+| `validate.js` | Pure validators for email, Indian mobile numbers, PNR, train numbers, station codes, ISO dates |
+| `rateLimit.js` | Sliding-window in-memory rate limiter with standard `X-RateLimit-*` and `Retry-After` headers |
+| `security.js` | `X-Request-Id`, security headers (`nosniff`, `DENY`, `Referrer-Policy`), CORS allow-list |
+| `auth.js` | Salted `scrypt` password hashing, legacy SHA-256 auto-migration, HMAC-SHA256 signed tokens |
 
 ---
 
-## Offline SQLite & Room DB Synchronization
+## Service Registry & Data Transparency
 
-Rail journeys often pass through mountain gorges, remote plains, and tunnels where cellular coverage drops. RailMate implements a dual-layer local caching engine:
+| Service | Port | Persistence | Live vs Demo / Fallback Policy |
+| --- | --- | --- | --- |
+| API Gateway | `5050` | In-memory | Real upstream health checks with latency; never fakes `UP` |
+| Auth Service | `5001` | `auth.sqlite` | Real salted `scrypt` + signed tokens; `devOtp` disabled in production |
+| Railway Service | `5002` | `railway.sqlite` + JSON | Marks every response with `isLiveData` and explicit `dataSource` |
+| Booking Service | `5003` | `booking.sqlite` | Safe test-mode UPI checkout (`testMode: true`); transparent heuristic WL formula |
+| Food Service | `5004` | `food.sqlite` | Real `404` for unknown order IDs; curated station partner menus |
+| Destination Service | `5005` | Static + optional Google Places | Reports `curated` vs `google-places-live` source honestly |
+| Journey Service | `5006` | In-memory + JSON persistence | Simulated telemetry explicitly labeled; real India emergency helplines (`139`, `112`, `182`) |
+| Voice AI Service | `5007` | Optional OpenAI / Gemini / Sarvam | Reports exact engine used (`Direct Route Engine` when no API key is set) |
 
-1. **Client-Side SQLite / IndexedDB Store**:
-   - `pnr_cache`: Stores the latest passenger list, coach assignment, and charting status.
-   - `tickets_cache`: Stores full confirmed boarding passes with printable barcodes.
-   - `schedules_cache`: Stores complete station-by-station timetables and platform numbers.
-   - `checklist_cache`: Keeps travelers' interactive packing lists and sightseeing checklists.
-2. **Auto-Fallback Engine**:
-   - When network calls fail or when `navigator.onLine` is false, `api.js` transparently queries the local database without throwing errors or breaking UI state.
-   - An amber notification bar appears indicating *"Offline Mode Active: Utilizing local SQLite & IndexedDB cache"*.
+---
+
+## Offline & PWA Strategy
+
+1. **IndexedDB (`offlineStorage.js`)**: Stores PNR lookups, confirmed test e-tickets, train schedules, saved journeys, travel checklists, and notifications.
+2. **Lazy Station Catalog**: Client fetches `/stations.json` on demand and caches it in memory instead of bundling 1 MB into the initial JS chunk.
+3. **Service Worker (`public/sw.js`)**: Caches the app shell and static assets for offline resilience inside low-connectivity rail corridors.

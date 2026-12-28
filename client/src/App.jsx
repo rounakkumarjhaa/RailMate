@@ -14,9 +14,11 @@ import MicroservicesStatusModal from './components/MicroservicesStatusModal';
 import AuthModal from './components/AuthModal';
 import UpiPaymentModal from './components/UpiPaymentModal';
 import JourneyShareModal from './components/JourneyShareModal';
+import NotificationsPanel from './components/NotificationsPanel';
 import ErrorBoundary from './components/ui/ErrorBoundary';
 import { ToastProvider } from './components/ui/ToastContext';
 import { api, getAuthToken, setAuthToken } from './services/api';
+import { offlineStorage } from './services/offlineStorage';
 import { Mic, Share2, ShieldCheck, Database, WifiOff, PhoneCall, Train, Sparkles } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import { soundService } from './services/soundService';
@@ -48,6 +50,14 @@ export default function App() {
   const [bookingForUpi, setBookingForUpi] = useState(null);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [shareTrainInfo, setShareTrainInfo] = useState(null);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
+
+  useEffect(() => {
+    offlineStorage.getNotifications()
+      .then((list) => setUnreadAlerts(list.filter((a) => !a.read).length))
+      .catch(() => {});
+  }, []);
 
   // Light / Dark Theme State with persistence & system preference detection
   const [theme, setTheme] = useState(() => {
@@ -131,6 +141,8 @@ export default function App() {
         onOpenAuth={() => setIsAuthOpen(true)}
         onOpenVoice={() => setIsVoiceOpen(true)}
         onOpenHealth={() => setIsHealthOpen(true)}
+        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        unreadAlerts={unreadAlerts}
         selectedLang={selectedLang}
         setSelectedLang={setSelectedLang}
         isOnline={isOnline}
@@ -276,6 +288,12 @@ export default function App() {
         onClose={() => setIsShareOpen(false)}
         trainInfo={shareTrainInfo}
         user={user}
+      />
+
+      <NotificationsPanel
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        onUnreadChange={setUnreadAlerts}
       />
 
     </div>

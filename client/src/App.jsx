@@ -7,6 +7,7 @@ import ConfirmationPredictor from './components/ConfirmationPredictor';
 import FoodOrderingSystem from './components/FoodOrderingSystem';
 import DestinationChecklist from './components/DestinationChecklist';
 import StationAmenities from './components/StationAmenities';
+import UserDashboard from './components/UserDashboard';
 import VoiceAssistantModal from './components/VoiceAssistantModal';
 import MicroservicesStatusModal from './components/MicroservicesStatusModal';
 import AuthModal from './components/AuthModal';
@@ -14,6 +15,7 @@ import UpiPaymentModal from './components/UpiPaymentModal';
 import JourneyShareModal from './components/JourneyShareModal';
 import ErrorBoundary from './components/ui/ErrorBoundary';
 import { ToastProvider } from './components/ui/ToastContext';
+import { api, getAuthToken, setAuthToken } from './services/api';
 import { Mic, Share2, ShieldCheck, Database, WifiOff, PhoneCall, Train, Sparkles } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import { soundService } from './services/soundService';
@@ -23,17 +25,19 @@ export default function App() {
   const [selectedLang, setSelectedLang] = useState('hi-IN');
   const [isOnline, setIsOnline] = useState(true);
 
-  // User state (demo user preset for frictionless immediate review)
-  const [user, setUser] = useState({
-    id: 'usr_demo_101',
-    name: 'Rounak Kumar',
-    email: 'rounakkumar7717@gmail.com',
-    phone: '+91 98765 43210',
-    railCoins: 450,
-    passengers: [
-      { id: 'p1', name: 'Rounak Kumar', age: 24, gender: 'Male', berth_preference: 'Lower' }
-    ]
-  });
+  // Authenticated user state restored from verified backend token (no hardcoded fake user)
+  const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    const token = getAuthToken();
+    if (!token) return;
+    api.getCurrentUser()
+      .then((res) => {
+        if (res?.success && res.user) setUser(res.user);
+        else setAuthToken(null);
+      })
+      .catch(() => {});
+  }, []);
 
   // Modals
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -173,6 +177,15 @@ export default function App() {
 
         {activeTab === 'destinations' && (
           <DestinationChecklist />
+        )}
+
+        {activeTab === 'dashboard' && (
+          <UserDashboard
+            user={user}
+            onUserUpdate={setUser}
+            onOpenAuth={() => setIsAuthOpen(true)}
+            onNavigateTab={setActiveTab}
+          />
         )}
         </ErrorBoundary>
       </main>

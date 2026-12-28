@@ -331,6 +331,15 @@ export const api = {
     return await res.json();
   },
 
+  async getEmergencyContacts() {
+    try {
+      const res = await fetch(`${API_BASE}/journey/emergency-contacts`);
+      return await res.json();
+    } catch {
+      return { success: false, contacts: [] };
+    }
+  },
+
   // Voice AI, ChatGPT & Google Gemini API
   async processVoiceQuery(query, languageCode, preferredModel = 'chatgpt') {
     const res = await fetch(`${API_BASE}/voice-ai/process-query`, {

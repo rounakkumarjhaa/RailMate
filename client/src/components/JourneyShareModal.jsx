@@ -193,8 +193,11 @@ export default function JourneyShareModal({ isOpen, onClose, trainInfo, user }) 
               <ShieldAlert className="w-4 h-4" /> Trigger Emergency SOS (RPF 139 & Family)
             </button>
           ) : (
-            <div className="p-3 rounded-2xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs text-center font-bold">
-              🚨 SOS Alert Dispatched! Security helpline 139 notified with live train coordinates and Coach {journey?.coach} Berth {journey?.berth}.
+            <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs text-center space-y-1">
+              <div className="font-bold">Simulation Logged Only — Authorities Not Dispatched</div>
+              <p className="text-[11px] text-slate-300">
+                In a real emergency, call <a href="tel:139" className="underline font-bold text-white">139 (RailMadad)</a> or <a href="tel:112" className="underline font-bold text-white">112 (Emergency)</a> directly.
+              </p>
             </div>
           )}
         </div>

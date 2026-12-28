@@ -8,6 +8,7 @@ import FoodOrderingSystem from './components/FoodOrderingSystem';
 import DestinationChecklist from './components/DestinationChecklist';
 import StationAmenities from './components/StationAmenities';
 import UserDashboard from './components/UserDashboard';
+import EmergencyHub from './components/EmergencyHub';
 import VoiceAssistantModal from './components/VoiceAssistantModal';
 import MicroservicesStatusModal from './components/MicroservicesStatusModal';
 import AuthModal from './components/AuthModal';
@@ -186,6 +187,10 @@ export default function App() {
             onOpenAuth={() => setIsAuthOpen(true)}
             onNavigateTab={setActiveTab}
           />
+        )}
+
+        {activeTab === 'emergency' && (
+          <EmergencyHub />
         )}
         </ErrorBoundary>
       </main>

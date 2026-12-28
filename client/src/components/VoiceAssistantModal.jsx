@@ -83,7 +83,8 @@ export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) 
     { code: 'ta-IN', badge: 'TA', label: 'தமிழ்' },
     { code: 'te-IN', badge: 'TE', label: 'తెలుగు' },
     { code: 'bn-IN', badge: 'BN', label: 'বাংলা' },
-    { code: 'mr-IN', badge: 'MR', label: 'मराठी' }
+    { code: 'mr-IN', badge: 'MR', label: 'मराठी' },
+    { code: 'gu-IN', badge: 'GU', label: 'ગુજરાતી' }
   ];
 
   // Helper to add timestamped terminal log
@@ -246,12 +247,12 @@ export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) 
     }
   };
 
-  const handleAiChatSend = async (e) => {
+  const handleAiChatSend = async (e, overrideMessage = null) => {
     if (e) e.preventDefault();
-    if (!chatInput.trim()) return;
+    const userMessage = (overrideMessage !== null ? overrideMessage : chatInput).trim();
+    if (!userMessage) return;
 
     soundService.playClickSound();
-    const userMessage = chatInput.trim();
     const timeNow = new Date().toTimeString().split(' ')[0];
     
     setChatMessages((prev) => [...prev, { sender: 'user', text: userMessage, time: timeNow }]);
@@ -267,11 +268,11 @@ export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) 
           { 
             sender: 'ai', 
             text: result.reply, 
-            model: result.model || 'ChatGPT (GPT-4o)',
+            model: result.model || 'RailMate Direct Assistant',
             time: new Date().toTimeString().split(' ')[0] 
           }
         ]);
-        addLog('CHAT_RECV', 'Response received from AI Core');
+        addLog('CHAT_RECV', `Response received (${result.model || 'Direct'})`);
         triggerHumanSpeech(result.reply);
       }
     } catch (err) {
@@ -288,9 +289,8 @@ export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) 
   const handleCommandClick = (cmdObj) => {
     soundService.playTerminalChirp();
     if (assistantMode === 'CHAT_CONSOLE') {
-      setChatInput(cmdObj.text);
       setQueryText(cmdObj.text);
-      handleAiChatSend();
+      handleAiChatSend(null, cmdObj.text);
     } else {
       setQueryText(cmdObj.text);
       handleProcessVoiceQuery(cmdObj.text);
@@ -305,6 +305,7 @@ export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) 
     else if (responseResult.action === 'NAVIGATE_TO_PNR') onNavigateTab('pnr');
     else if (responseResult.action === 'NAVIGATE_TO_FOOD') onNavigateTab('food');
     else if (responseResult.action === 'NAVIGATE_TO_BOOKING') onNavigateTab('booking');
+    else if (responseResult.action === 'NAVIGATE_TO_EMERGENCY') onNavigateTab('emergency');
     onClose();
   };
 
@@ -862,10 +863,8 @@ export default function VoiceAssistantModal({ isOpen, onClose, onNavigateTab }) 
         {/* 4. Terminal Bottom Footer HUD */}
         <div className="px-5 py-2.5 bg-slate-900/90 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-mono text-slate-400 shrink-0">
           <div className="flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            <span>CORE: GPT-4o / GEMINI FLASH</span>
-            <span className="hidden sm:inline">•</span>
-            <span className="hidden sm:inline text-slate-400">PURE HUMAN SPEECH SYNTHESIS</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${responseResult?.isLiveLlm ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+            <span>ENGINE: {responseResult?.engine || 'AUTO (GPT-4o / Gemini if keyed, else Direct Route Engine)'}</span>
           </div>
 
           <div className="text-slate-400">

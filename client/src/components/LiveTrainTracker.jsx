@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, Compass, Clock, MapPin, Gauge, ShieldCheck, RefreshCw, AlertCircle, TrainTrack, ChevronRight, Share2, X } from 'lucide-react';
+import { Search, Compass, Clock, MapPin, Gauge, ShieldCheck, RefreshCw, AlertCircle, TrainTrack, ChevronRight, Share2, X, BookmarkPlus } from 'lucide-react';
 import { api } from '../services/api';
 import { formatTo12Hour } from './TicketBookingPortal';
+import DataSourceBadge from './ui/DataSourceBadge';
+import SkeletonCard from './ui/SkeletonCard';
+import { useToast } from './ui/ToastContext';
+import { offlineStorage } from '../services/offlineStorage';
 
 export default function LiveTrainTracker({ onOpenShareModal }) {
+  const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('12952');
   const [selectedTrainNumber, setSelectedTrainNumber] = useState('12952');
   const [trainData, setTrainData] = useState(null);
@@ -11,6 +16,9 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
   const [error, setError] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [stopFilter, setStopFilter] = useState('');
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
   const searchContainerRef = useRef(null);
 
   const popularTrains = [
@@ -38,6 +46,7 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
         setTrainData(data);
         setSelectedTrainNumber(data.trainNumber);
         setSearchQuery(`${data.trainNumber} - ${data.trainName}`);
+        setLastRefreshedAt(new Date().toLocaleTimeString('en-IN'));
       } else {
         setError(data.error || 'Train not found. Please verify the train number.');
       }
@@ -51,6 +60,27 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
   useEffect(() => {
     fetchLiveStatus('12952');
   }, []);
+
+  useEffect(() => {
+    if (!autoRefresh || !selectedTrainNumber) return undefined;
+    const interval = setInterval(() => {
+      fetchLiveStatus(selectedTrainNumber);
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [autoRefresh, selectedTrainNumber]);
+
+  const handleSaveJourney = async () => {
+    if (!trainData) return;
+    await offlineStorage.saveJourney?.({
+      id: `jrn_${trainData.trainNumber}_${Date.now()}`,
+      trainNumber: trainData.trainNumber,
+      trainName: trainData.trainName,
+      from: trainData.fromStation?.code,
+      to: trainData.toStation?.code,
+      savedAt: new Date().toISOString(),
+    });
+    showToast(`Saved ${trainData.trainNumber} ${trainData.trainName} to your journeys.`, 'success');
+  };
 
   // Autocomplete suggestions search
   useEffect(() => {
@@ -101,17 +131,45 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           <div>
             <h2 className="text-2xl font-bold text-white">Live Train Running Status</h2>
-            <p className="text-xs text-slate-400 mt-1">Real-time GPS tracking with exact current train locations, delay telemetry & platform assignments</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Track running status, delay telemetry, platform assignments & route schedule. Fallback estimates are clearly labeled.
+            </p>
           </div>
 
-          {trainData && (
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
             <button
-              onClick={() => onOpenShareModal(trainData)}
-              className="px-4 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 text-orange-400 text-xs font-semibold flex items-center gap-2 transition-colors self-start md:self-auto"
+              type="button"
+              onClick={() => setAutoRefresh((v) => !v)}
+              className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors flex items-center gap-1.5 ${
+                autoRefresh
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+              }`}
+              aria-pressed={autoRefresh}
             >
-              <Share2 className="w-4 h-4" /> Share Live Journey
+              <RefreshCw className={`w-3.5 h-3.5 ${autoRefresh ? 'animate-spin' : ''}`} />
+              <span>{autoRefresh ? 'Auto-Refresh: 30s' : 'Auto-Refresh Off'}</span>
             </button>
-          )}
+
+            {trainData && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleSaveJourney}
+                  className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <BookmarkPlus className="w-4 h-4 text-amber-400" /> Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenShareModal(trainData)}
+                  className="px-4 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 text-orange-400 text-xs font-semibold flex items-center gap-2 transition-colors"
+                >
+                  <Share2 className="w-4 h-4" /> Share Live Journey
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Search Bar with Autocomplete Dropdown */}
@@ -233,6 +291,13 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
         </div>
       )}
 
+      {loading && !trainData && (
+        <div className="space-y-4">
+          <SkeletonCard lines={4} />
+          <SkeletonCard lines={3} />
+        </div>
+      )}
+
       {/* Train Live Dashboard */}
       {trainData && (
         <div className="space-y-6 animate-in fade-in duration-300">
@@ -247,10 +312,20 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
                   </span>
                   <h3 className="text-xl font-bold text-white">{trainData.trainName}</h3>
                 </div>
-                <p className="text-xs text-slate-400 mt-1 flex items-center gap-2">
+                <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-2">
                   <span>Type: <strong className="text-slate-200">{trainData.type}</strong></span>
                   <span>•</span>
-                  <span>GPS Telemetry Updated Just Now</span>
+                  <span>{lastRefreshedAt ? `Updated ${lastRefreshedAt}` : 'Status loaded'}</span>
+                  <DataSourceBadge
+                    mode={trainData.isOfflineData ? 'cached' : trainData.isLiveData ? 'live' : 'simulated'}
+                    label={
+                      trainData.isOfflineData
+                        ? 'Offline Cache'
+                        : trainData.isLiveData
+                          ? 'External Live Feed'
+                          : 'Fallback Schedule Estimate'
+                    }
+                  />
                 </p>
               </div>
 
@@ -278,21 +353,24 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
               </div>
             </div>
 
-            {/* Live Train Current Location Banner (RailYatri GPS Engine) */}
-            <div className="mt-6 p-5 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-slate-900 border border-emerald-500/30 relative overflow-hidden">
+            {/* Live / Estimated Location Banner */}
+            <div className={`mt-6 p-5 rounded-2xl border relative overflow-hidden ${
+              trainData.isLiveData
+                ? 'bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-slate-900 border-emerald-500/30'
+                : 'bg-gradient-to-r from-amber-500/12 via-slate-900/60 to-slate-900 border-amber-500/30'
+            }`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-2">
                 <div className="flex items-center gap-2">
                   <div className="relative flex items-center justify-center">
-                    <span className="w-3 h-3 rounded-full bg-emerald-400 animate-ping absolute" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 relative" />
+                    <span className={`w-2.5 h-2.5 rounded-full relative ${trainData.isLiveData ? 'bg-emerald-500' : 'bg-amber-400'}`} />
                   </div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                    Live GPS Position • Exact Current Location
+                  <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${trainData.isLiveData ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {trainData.isLiveData ? 'Live External Position Feed' : 'Estimated Schedule Position (Live Feed Unavailable)'}
                   </span>
                 </div>
-                
-                <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-900/80 border border-slate-700 text-emerald-400 font-mono self-start sm:self-auto">
-                  {trainData.dataSource && !trainData.dataSource.includes('RailYatri') ? trainData.dataSource : 'Official IR GPS Live Telemetry'}
+
+                <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-900/80 border border-slate-700 text-slate-300 font-mono self-start sm:self-auto">
+                  {trainData.dataSource || (trainData.isLiveData ? 'External Live Feed' : 'Local Timetable Fallback')}
                 </span>
               </div>
 
@@ -351,12 +429,31 @@ export default function LiveTrainTracker({ onOpenShareModal }) {
 
           {/* Interactive Route Timeline */}
           <div className="glass-card rounded-3xl p-6 border border-slate-800">
-            <h4 className="text-base font-bold text-white mb-4 flex items-center gap-2">
-              <TrainTrack className="w-4 h-4 text-orange-400" /> Complete Route Schedule & Stoppages
-            </h4>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <h4 className="text-base font-bold text-white flex items-center gap-2">
+                <TrainTrack className="w-4 h-4 text-orange-400" /> Complete Route Schedule & Stoppages
+              </h4>
+              <input
+                type="text"
+                value={stopFilter}
+                onChange={(e) => setStopFilter(e.target.value)}
+                placeholder="Filter stations in route..."
+                aria-label="Filter stations in route schedule"
+                className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 sm:w-56"
+              />
+            </div>
 
             <div className="relative pl-6 space-y-6 before:content-[''] before:absolute before:left-2.5 before:top-3 before:bottom-3 before:w-0.5 before:bg-slate-700">
-              {trainData.fullSchedule?.map((stop, index) => {
+              {trainData.fullSchedule
+                ?.filter((stop) => {
+                  const q = stopFilter.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (stop.name || '').toLowerCase().includes(q) ||
+                    (stop.code || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((stop, index) => {
                 const isDeparted = stop.status === 'Departed';
                 const isApproaching = stop.status === 'Approaching';
 

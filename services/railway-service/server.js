@@ -2,18 +2,29 @@ import express from 'express';
 import cors from 'cors';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { loadEnvFile, SERVICE_PORTS } from '../shared/config.js';
+import { createLogger, requestLogger } from '../shared/logger.js';
+import { attachRequestId, securityHeaders, buildCorsOptions } from '../shared/security.js';
+import { notFoundHandler, errorHandler } from '../shared/errors.js';
+import { buildHealthPayload } from '../shared/response.js';
+import { isValidStationCode, isValidPnr, parsePositiveInt } from '../shared/validate.js';
+
+loadEnvFile();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const logger = createLogger('railway-service');
 
 const app = express();
-const PORT = process.env.PORT || 5002;
+const PORT = process.env.PORT || SERVICE_PORTS.railway;
 
-app.use(cors());
-app.use(express.json());
-
-import fs from 'node:fs';
+app.use(attachRequestId);
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(express.json({ limit: '1mb' }));
+app.use(requestLogger(logger));
 
 // Initialize SQLite database for cached train routes and live schedules
 const db = new DatabaseSync(path.join(__dirname, 'railway.sqlite'));
@@ -555,6 +566,7 @@ app.get('/search-trains', async (req, res) => {
           date: rawDate || doj,
           searchDoj: doj,
           totalTrains: mappedTrains.length,
+          isLiveData: true,
           apiProvider: 'ConfirmTkt API (Live Between-Stations Engine)',
           trains: mappedTrains
         });
@@ -565,6 +577,14 @@ app.get('/search-trains', async (req, res) => {
   }
 
   // 2. Fallback to local database / catalog if ConfirmTkt is temporarily unreachable
+  if (!isValidStationCode(fromCode) || !isValidStationCode(toCode)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Valid station codes (1-6 alphanumeric characters) are required for from and to.',
+      code: 'INVALID_STATION_CODE',
+    });
+  }
+
   const isDelhi = (c) => ['NDLS', 'ANVT', 'DLI', 'GZB', 'DEC'].includes(c);
   const isMumbai = (c) => ['MMCT', 'CSMT', 'BVI'].includes(c);
 
@@ -641,6 +661,9 @@ app.get('/search-trains', async (req, res) => {
     to: toCode,
     date: rawDate || doj,
     totalTrains: fallbackList.length,
+    isLiveData: false,
+    apiProvider: 'Local Timetable Catalog (Fallback — live ConfirmTkt API unreachable)',
+    disclaimer: 'Availability and fares shown from local fallback catalog. Verify live seats on IRCTC before travel.',
     trains: fallbackList.map(t => ({
       ...t,
       departure_time: convertTo12Hour(t.departure_time),
@@ -976,7 +999,9 @@ app.get('/live-status/:trainNumber', async (req, res) => {
           altitudeMeters: 265,
           lastUpdated: new Date().toLocaleTimeString('en-IN')
         },
-        dataSource: 'Official IR GPS Live Telemetry'
+        isLiveData: true,
+        isSimulated: false,
+        dataSource: 'RailYatri Live Train Status (External API)'
       });
     }
   } catch (ryErr) {
@@ -1101,6 +1126,9 @@ app.get('/live-status/:trainNumber', async (req, res) => {
     trainNumber: cleanNumber,
     trainName,
     type: trainType,
+    isLiveData: false,
+    isSimulated: true,
+    dataSource: 'Local Schedule Estimate (Live upstream unreachable — positions & speed are simulated)',
     fromStation: { code: schedule[0].code, name: schedule[0].name },
     toStation: { code: schedule[schedule.length - 1].code, name: schedule[schedule.length - 1].name },
     runningStatus: delayMin === 0 ? 'On Time' : `Delayed by ${delayMin} mins`,
@@ -1194,8 +1222,12 @@ app.get('/pnr/:pnrNumber', async (req, res) => {
   const { pnrNumber } = req.params;
   const cleanPnr = (pnrNumber || '').replace(/\D/g, '');
 
-  if (cleanPnr.length !== 10) {
-    return res.status(400).json({ error: 'Please enter a valid 10-digit Indian Railways PNR number' });
+  if (!isValidPnr(cleanPnr)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Please enter a valid 10-digit Indian Railways PNR number',
+      code: 'INVALID_PNR',
+    });
   }
 
   // Multi-tier ConfirmTkt API Endpoints (https://www.confirmtkt.com/pnr-status/)
@@ -1336,7 +1368,9 @@ app.get('/pnr/:pnrNumber', async (req, res) => {
       passengers,
       ticketFare: raw.TicketFare ?? raw.ticketFare ?? raw.BookingFare ?? raw.bookingFare,
       hasPantry: !!(raw.HasPantry ?? raw.hasPantry),
-      provider: 'ConfirmTkt Live API (https://www.confirmtkt.com/pnr-status/)',
+      isLiveData: true,
+      isDemoMode: false,
+      provider: 'ConfirmTkt Live API',
       webUrl: `https://www.confirmtkt.com/pnr-status/${cleanPnr}`
     });
   }
@@ -1363,8 +1397,9 @@ app.get('/pnr/:pnrNumber', async (req, res) => {
       chartingStatus: isTejas ? 'CHART NOT PREPARED (Coach Assigned)' : 'CHART NOT PREPARED',
       platformNumber: '1',
       confirmationProbability: isTejas ? 100 : (isVandeBharat ? 92 : 68),
+      isLiveData: false,
       isDemoMode: true,
-      provider: 'ConfirmTkt Sample Dataset',
+      provider: 'RailMate Sample Preview Dataset (Not a live CRIS ticket)',
       passengers: [
         {
           number: 1,

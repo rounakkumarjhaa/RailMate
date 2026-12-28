@@ -59,6 +59,19 @@ db.exec(`
 try { db.exec('ALTER TABLE stations ADD COLUMN lat REAL;'); } catch (_) {}
 try { db.exec('ALTER TABLE stations ADD COLUMN lng REAL;'); } catch (_) {}
 
+// Performance indexes for faster station, train, and schedule queries
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_stations_name ON stations(name);
+  CREATE INDEX IF NOT EXISTS idx_stations_city ON stations(city);
+  CREATE INDEX IF NOT EXISTS idx_stations_state ON stations(state);
+  CREATE INDEX IF NOT EXISTS idx_trains_route ON trains(from_code, to_code);
+`);
+try {
+  db.exec('CREATE INDEX IF NOT EXISTS idx_schedules_train_serial ON train_schedules(train_number, serial_no);');
+} catch (_) {
+  // train_schedules may not exist on fresh DB
+}
+
 // Load complete Indian Railways station dataset (9,000+ stations)
 const STATIONS = JSON.parse(fs.readFileSync(path.join(__dirname, 'stations.json'), 'utf8'));
 const STATIONS_BY_CODE = new Map(STATIONS.map(s => [s.code.toUpperCase(), s]));
@@ -270,7 +283,13 @@ for (const t of TRAINS) {
 // Routes
 
 app.get('/health', (req, res) => {
-  res.json({ service: 'railway-service', status: 'healthy', port: PORT, activeTrains: TRAINS.length, timestamp: new Date().toISOString() });
+  res.json(
+    buildHealthPayload('railway-service', PORT, {
+      stationsCount: STATIONS.length,
+      catalogTrainsCount: TRAINS_CATALOG.length,
+      featuredTrainsCount: TRAINS.length,
+    })
+  );
 });
 
 // Helper function to search and rank stations
@@ -347,7 +366,7 @@ function searchStations(query, limit = 20) {
 // Station search (Supports all 9,000+ Indian Railway stations with intelligent ranking)
 app.get('/stations', (req, res) => {
   const query = (req.query.q || '').trim();
-  const limit = Math.min(parseInt(req.query.limit, 10) || 20, 100);
+  const limit = parsePositiveInt(req.query.limit, 20, { min: 1, max: 100 });
 
   if (!query) {
     const popular = POPULAR_CODES.map(c => STATIONS_BY_CODE.get(c)).filter(Boolean);
@@ -374,6 +393,35 @@ app.get('/stations', (req, res) => {
 // Full dataset endpoint
 app.get('/stations/all', (req, res) => {
   res.json({ total: STATIONS.length, stations: STATIONS });
+});
+
+// Single station lookup by code
+app.get('/stations/:code', (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  if (!isValidStationCode(code)) {
+    return res.status(400).json({ success: false, error: 'Invalid station code format', code: 'INVALID_STATION_CODE' });
+  }
+  const station = STATIONS_BY_CODE.get(code);
+  if (!station) {
+    return res.status(404).json({ success: false, error: `Station ${code} not found`, code: 'STATION_NOT_FOUND' });
+  }
+  const servingTrains = TRAINS.filter(
+    (t) => t.from_code === code || t.to_code === code || t.schedule?.some((s) => s.code === code)
+  ).map((t) => ({
+    number: t.number,
+    name: t.name,
+    type: t.type,
+    from: t.from_code,
+    to: t.to_code,
+    departure: convertTo12Hour(t.departure_time),
+    arrival: convertTo12Hour(t.arrival_time),
+  }));
+
+  res.json({
+    success: true,
+    station,
+    servingFeaturedTrains: servingTrains,
+  });
 });
 
 function convertTo12Hour(timeStr) {
@@ -682,7 +730,7 @@ const TRAINS_BY_NUM = new Map(TRAINS_CATALOG.map(t => [t.number, t]));
 // Train search & autocomplete across all 2,850+ trains
 app.get('/trains', (req, res) => {
   const query = (req.query.q || '').trim().toLowerCase();
-  const limit = Math.min(parseInt(req.query.limit, 10) || 15, 50);
+  const limit = parsePositiveInt(req.query.limit, 15, { min: 1, max: 50 });
 
   const POPULAR_TRAINS = ['12368', '12952', '22436', '22406', '12004', '12009', '12301', '12423', '20607'];
 
@@ -1440,6 +1488,9 @@ app.get('/pnr/:pnrNumber', async (req, res) => {
   });
 });
 
+app.use(notFoundHandler);
+app.use(errorHandler(logger));
+
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[RAILWAY-SERVICE] Running on port ${PORT}`);
+  logger.info('service_started', { port: PORT, stations: STATIONS.length, trains: TRAINS_CATALOG.length });
 });

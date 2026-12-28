@@ -1,16 +1,23 @@
 import express from 'express';
 import cors from 'cors';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadEnvFile, SERVICE_PORTS } from '../shared/config.js';
+import { createLogger, requestLogger } from '../shared/logger.js';
+import { attachRequestId, securityHeaders, buildCorsOptions } from '../shared/security.js';
+import { notFoundHandler, errorHandler } from '../shared/errors.js';
+import { buildHealthPayload } from '../shared/response.js';
+import { cleanString } from '../shared/validate.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+loadEnvFile();
 
+const logger = createLogger('voice-ai-service');
 const app = express();
-const PORT = process.env.PORT || 5007;
+const PORT = process.env.PORT || SERVICE_PORTS['voice-ai'];
 
-app.use(cors());
-app.use(express.json());
+app.use(attachRequestId);
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(express.json({ limit: '512kb' }));
+app.use(requestLogger(logger));
 
 // API Configurations: OpenAI ChatGPT, Google Gemini & Sarvam AI
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
@@ -509,31 +516,45 @@ function resolveDirectAnswer(queryText, langCode = 'hi-IN') {
     }
   }
 
-  // 14. Where Is My Train / Live Status query
+  // 14. Where Is My Train / Live Status query (honestly directs to Live Tracker instead of fabricating speed/delay)
   if (text.includes('कहां') || text.includes('kahan') || text.includes('where') || text.includes('running') || text.includes('12952')) {
     const trainNumMatch = text.match(/\b\d{5}\b/);
     const trainNum = trainNumMatch ? trainNumMatch[0] : '12952';
     return {
       intent: 'LIVE_TRAIN_TRACKING',
-      confidence: 0.98,
+      confidence: 0.94,
       action: 'NAVIGATE_TO_TRACKER',
+      isFallbackAnswer: true,
       spokenResponse: isHindi
-        ? `ट्रेन ${trainNum} तेजस राजधानी वर्तमान में 114 किमी/घंटा गति से चल रही है। अगला स्टॉप कोटा जंक्शन प्लेटफॉर्म 1A पर 24 मिनट में है। समय पर चल रही है।`
-        : `Train ${trainNum} Tejas Rajdhani is running on time at 114 km/h. Next stop is Kota Junction on Platform 1A in 24 minutes.`
+        ? `ट्रेन ${trainNum} की वर्तमान लाइव स्थिति देखने के लिए लाइव ट्रेन ट्रैकर खोल रहा हूँ। बिना लाइव API के मैं गति या देरी का अनुमान नहीं लगाऊँगा।`
+        : `Opening Live Train Tracker for train ${trainNum}. I will not fabricate live speed or delay without a verified live feed.`
     };
   }
 
-  // 15. PNR Status query
+  // 15. PNR Status query (never fabricates berth/confirmation)
   if (text.includes('pnr') || text.includes('पीएनआर')) {
     const pnrMatch = text.match(/\b\d{10}\b/);
-    const pnr = pnrMatch ? pnrMatch[0] : '2849102941';
+    const pnr = pnrMatch ? pnrMatch[0] : '';
     return {
       intent: 'CHECK_PNR_STATUS',
-      confidence: 0.98,
+      confidence: 0.95,
       action: 'NAVIGATE_TO_PNR',
+      isFallbackAnswer: true,
       spokenResponse: isHindi
-        ? `PNR ${pnr} कन्फर्म है। कोच B4, बर्थ 21 लोअर बर्थ। गाड़ी प्लेटफॉर्म 1 पर पहुंचेगी।`
-        : `PNR ${pnr} is confirmed in Coach B4, Berth 21 Lower Berth, on Platform 1.`
+        ? `PNR ${pnr || ''} की वास्तविक स्थिति जांचने के लिए PNR स्टेटस पेज खोलें। मैं किसी अज्ञात PNR को कन्फर्म नहीं बता सकता।`
+        : `Open the PNR Status tab to check ${pnr ? `PNR ${pnr}` : 'your 10-digit PNR'} directly. I do not fabricate confirmation statuses.`
+    };
+  }
+
+  // 15b. Emergency / SOS / Helpline query
+  if (text.includes('emergency') || text.includes('sos') || text.includes('help') || text.includes('police') || text.includes('आपात') || text.includes('मदद') || text.includes('139')) {
+    return {
+      intent: 'EMERGENCY_ASSISTANCE',
+      confidence: 0.99,
+      action: 'NAVIGATE_TO_EMERGENCY',
+      spokenResponse: isHindi
+        ? 'आपातकालीन रेलवे सहायता के लिए तुरंत 139 (RailMadad) या 112 (राष्ट्रीय आपातकालीन सेवा) पर कॉल करें। महिला सहायता 1091, एम्बुलेंस 108।'
+        : 'For immediate railway emergency assistance, call 139 (RailMadad) or 112 (National Emergency) directly. Women helpline: 1091, Ambulance: 108.'
     };
   }
 
@@ -573,50 +594,53 @@ function resolveDirectAnswer(queryText, langCode = 'hi-IN') {
 }
 
 // Health check
-app.get('/health', (req, res) => {
-  res.json({
-    service: 'voice-ai-service',
-    status: 'healthy',
-    port: PORT,
-    chatGptConfigured: Boolean(OPENAI_API_KEY),
-    geminiConfigured: Boolean(GEMINI_API_KEY),
-    directAnswersOnly: true,
-    noCapabilityListings: true,
-    timestamp: new Date().toISOString()
-  });
+app.get('/health', (_req, res) => {
+  res.json(
+    buildHealthPayload('voice-ai-service', PORT, {
+      chatGptConfigured: Boolean(OPENAI_API_KEY),
+      geminiConfigured: Boolean(GEMINI_API_KEY),
+      sarvamConfigured: Boolean(SARVAM_API_KEY),
+      fallbackMode: !OPENAI_API_KEY && !GEMINI_API_KEY ? 'direct_route_engine' : 'llm_with_fallback',
+    })
+  );
 });
 
-app.get('/supported-languages', (req, res) => {
+app.get('/supported-languages', (_req, res) => {
   res.json({ success: true, languages: SUPPORTED_LANGUAGES });
 });
 
 // Process query using ChatGPT API -> Gemini API -> Direct Route Answer Engine
 app.post('/process-query', async (req, res) => {
   try {
-    const { query, languageCode = 'hi-IN', preferredModel = 'chatgpt' } = req.body;
+    const query = cleanString(req.body?.query || '', 500);
+    const languageCode = cleanString(req.body?.languageCode || 'hi-IN', 12);
+    const preferredModel = cleanString(req.body?.preferredModel || 'chatgpt', 20);
     if (!query) {
-      return res.status(400).json({ error: 'Query text is required' });
+      return res.status(400).json({ success: false, error: 'Query text is required', code: 'MISSING_QUERY' });
     }
 
     let aiResult = null;
-    let engineUsed = 'Direct Route Engine';
+    let engineUsed = 'RailMate Direct Route Engine (Local Fallback)';
+    let isLiveLlm = false;
 
-    // 1. Try ChatGPT API if key is present
     if (OPENAI_API_KEY && preferredModel === 'chatgpt') {
       aiResult = await callChatGptApi(query, languageCode);
-      if (aiResult) engineUsed = `OpenAI ChatGPT (${CHATGPT_MODEL})`;
+      if (aiResult) {
+        engineUsed = `OpenAI ChatGPT (${CHATGPT_MODEL})`;
+        isLiveLlm = true;
+      }
     }
 
-    // 2. Try Google Gemini API if ChatGPT not used or no key
     if (!aiResult && GEMINI_API_KEY) {
       aiResult = await callGeminiApi(query, languageCode);
-      if (aiResult) engineUsed = `Google Gemini (${GEMINI_MODEL})`;
+      if (aiResult) {
+        engineUsed = `Google Gemini (${GEMINI_MODEL})`;
+        isLiveLlm = true;
+      }
     }
 
-    // 3. Fallback to Direct Route & Answer Engine
     if (!aiResult) {
       aiResult = resolveDirectAnswer(query, languageCode);
-      engineUsed = 'RailMate Direct Route Engine';
     }
 
     res.json({
@@ -624,11 +648,12 @@ app.post('/process-query', async (req, res) => {
       originalQuery: query,
       languageCode,
       ...aiResult,
-      engine: engineUsed
+      engine: engineUsed,
+      isLiveLlm,
     });
   } catch (err) {
-    console.error('Processing error:', err);
-    res.status(500).json({ error: 'Processing error' });
+    logger.error('process_query_failed', { error: err.message });
+    res.status(500).json({ success: false, error: 'Processing error', code: 'VOICE_AI_ERROR' });
   }
 });
 
@@ -703,12 +728,13 @@ app.post('/sarvam-stt', async (req, res) => {
 
     res.json({
       success: true,
-      transcript: 'गाजियाबाद से भागलपुर का ट्रेन रूट क्या है?',
-      engine: 'RailMate Indic Speech Engine',
-      confidence: 0.98
+      transcript: '',
+      requiresKey: true,
+      engine: 'Browser Web Speech API Recommended (No Sarvam API Key configured)',
+      message: 'SARVAM_API_KEY is not configured; use the browser microphone recognition instead.',
     });
   } catch (err) {
-    res.status(500).json({ error: 'Speech-to-text processing failed' });
+    res.status(500).json({ success: false, error: 'Speech-to-text processing failed', code: 'STT_ERROR' });
   }
 });
 
@@ -732,7 +758,14 @@ app.post('/synthesize-human-voice', (req, res) => {
   }
 });
 
+app.use(notFoundHandler);
+app.use(errorHandler(logger));
+
 app.listen(PORT, () => {
-  console.log(`[VOICE-AI-SERVICE] Running on port ${PORT}`);
-  console.log(`[VOICE-AI-SERVICE] Strict Direct Answers Enforcement Active`);
+  logger.info('service_started', {
+    port: PORT,
+    chatGptConfigured: Boolean(OPENAI_API_KEY),
+    geminiConfigured: Boolean(GEMINI_API_KEY),
+    sarvamConfigured: Boolean(SARVAM_API_KEY),
+  });
 });

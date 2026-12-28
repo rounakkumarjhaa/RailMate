@@ -4,18 +4,31 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadEnvFile, SERVICE_PORTS } from '../shared/config.js';
+import { createLogger, requestLogger } from '../shared/logger.js';
+import { attachRequestId, securityHeaders, buildCorsOptions } from '../shared/security.js';
+import { notFoundHandler, errorHandler } from '../shared/errors.js';
+import { buildHealthPayload } from '../shared/response.js';
+import { cleanString, parseNonNegativeNumber } from '../shared/validate.js';
+
+loadEnvFile();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const logger = createLogger('food-service');
 
 const app = express();
-const PORT = process.env.PORT || 5004;
+const PORT = process.env.PORT || SERVICE_PORTS.food;
 
-app.use(cors());
-app.use(express.json());
+app.use(attachRequestId);
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(express.json({ limit: '512kb' }));
+app.use(requestLogger(logger));
 
 // Initialize SQLite database for food ordering
-const db = new DatabaseSync(path.join(__dirname, 'food.sqlite'));
+const dbPath = process.env.FOOD_DB_PATH || path.join(__dirname, 'food.sqlite');
+const db = new DatabaseSync(dbPath);
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS food_orders (
@@ -32,6 +45,9 @@ db.exec(`
     customer_phone TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE INDEX IF NOT EXISTS idx_food_orders_pnr ON food_orders(pnr);
+  CREATE INDEX IF NOT EXISTS idx_food_orders_station ON food_orders(station_code);
 `);
 
 // Station restaurant partners & menus (Zomato / IRCTC e-Catering verified)
@@ -110,53 +126,84 @@ const RESTAURANT_CATALOG = [
 ];
 
 // Routes
-app.get('/health', (req, res) => {
-  res.json({ service: 'food-service', status: 'healthy', port: PORT, timestamp: new Date().toISOString() });
+app.get('/health', (_req, res) => {
+  res.json(
+    buildHealthPayload('food-service', PORT, {
+      catalogRestaurants: RESTAURANT_CATALOG.length,
+      mode: 'curated_test_orders',
+    })
+  );
 });
 
 // List restaurants for a station
 app.get('/restaurants', (req, res) => {
-  const { stationCode = 'KOTA' } = req.query;
-  const filtered = RESTAURANT_CATALOG.filter(r => r.stationCode === stationCode.toUpperCase());
+  const stationCode = cleanString(String(req.query.stationCode || 'KOTA'), 10).toUpperCase();
+  const filtered = RESTAURANT_CATALOG.filter((r) => r.stationCode === stationCode);
   res.json({
     success: true,
-    stationCode: stationCode.toUpperCase(),
-    restaurants: filtered.length > 0 ? filtered : RESTAURANT_CATALOG
+    source: 'curated_catalog',
+    stationCode,
+    exactStationMatch: filtered.length > 0,
+    restaurants: filtered.length > 0 ? filtered : RESTAURANT_CATALOG,
   });
 });
 
 // Single restaurant details and menu
 app.get('/restaurant/:id', (req, res) => {
-  const rest = RESTAURANT_CATALOG.find(r => r.id === req.params.id) || RESTAURANT_CATALOG[0];
-  res.json({ success: true, restaurant: rest });
+  const rest = RESTAURANT_CATALOG.find((r) => r.id === req.params.id);
+  if (!rest) {
+    return res.status(404).json({ success: false, error: 'Restaurant not found.', code: 'RESTAURANT_NOT_FOUND' });
+  }
+  res.json({ success: true, source: 'curated_catalog', restaurant: rest });
 });
 
-// Place order
+// List recent food orders (optionally filtered by PNR)
+app.get('/orders', (req, res) => {
+  const pnr = cleanString(String(req.query.pnr || ''), 12);
+  const rows = pnr
+    ? db.prepare('SELECT * FROM food_orders WHERE pnr = ? ORDER BY created_at DESC LIMIT 30').all(pnr)
+    : db.prepare('SELECT * FROM food_orders ORDER BY created_at DESC LIMIT 30').all();
+  res.json({
+    success: true,
+    testMode: true,
+    orders: rows.map((row) => ({
+      ...row,
+      items: JSON.parse(row.items_json),
+    })),
+  });
+});
+
+// Place order (safe test mode)
 app.post('/order', (req, res) => {
   try {
-    const {
-      pnr = '2849102941',
-      trainNumber = '12952',
-      stationCode = 'KOTA',
-      stationName = 'Kota Junction',
-      restaurantName = "Haldiram's Sweets & Thali",
-      items = [],
-      totalAmount = 350,
-      coachBerth = 'B4 - Berth 21',
-      customerPhone = '+91 98765 43210'
-    } = req.body;
+    const body = req.body || {};
+    const pnr = cleanString(String(body.pnr || ''), 12);
+    const trainNumber = cleanString(String(body.trainNumber || ''), 10);
+    const stationCode = cleanString(String(body.stationCode || 'KOTA'), 10).toUpperCase();
+    const stationName = cleanString(String(body.stationName || stationCode), 80);
+    const restaurantName = cleanString(String(body.restaurantName || ''), 100);
+    const items = Array.isArray(body.items) ? body.items : [];
+    const totalAmount = parseNonNegativeNumber(body.totalAmount, 0, { min: 1, max: 50000 });
+    const coachBerth = cleanString(String(body.coachBerth || ''), 60);
+    const customerPhone = cleanString(String(body.customerPhone || ''), 24);
 
-    const orderId = 'ORD_' + Math.floor(100000 + Math.random() * 900000);
+    if (!pnr || !trainNumber || !restaurantName || items.length === 0 || !coachBerth) {
+      return res.status(400).json({
+        success: false,
+        error: 'pnr, trainNumber, restaurantName, non-empty items, and coachBerth are required.',
+        code: 'INVALID_FOOD_ORDER',
+      });
+    }
 
-    const insertStmt = db.prepare(`
+    const orderId = 'ORD_' + crypto.randomInt(100000, 1000000);
+
+    db.prepare(`
       INSERT INTO food_orders (
         id, pnr, train_number, station_code, station_name,
         restaurant_name, items_json, total_amount, delivery_status,
         coach_berth, customer_phone
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    insertStmt.run(
+    `).run(
       orderId,
       pnr,
       trainNumber,
@@ -165,70 +212,69 @@ app.post('/order', (req, res) => {
       restaurantName,
       JSON.stringify(items),
       totalAmount,
-      'PREPARING_IN_KITCHEN',
+      'TEST_ORDER_PLACED',
       coachBerth,
       customerPhone
     );
 
     res.status(201).json({
       success: true,
-      message: `Food order placed successfully! Delivery scheduled at ${stationName} directly to seat ${coachBerth}.`,
+      testMode: true,
+      message: `Test food order recorded for ${stationName} (${coachBerth}). No real restaurant order was sent.`,
       order: {
         orderId,
         pnr,
+        trainNumber,
+        stationCode,
         stationName,
         restaurantName,
         coachBerth,
         totalAmount,
-        status: 'PREPARING_IN_KITCHEN',
-        etaMinutes: 28,
-        deliveryCode: Math.floor(1000 + Math.random() * 9000) // OTP for delivery agent
-      }
+        items,
+        status: 'TEST_ORDER_PLACED',
+        deliveryCode: crypto.randomInt(1000, 10000),
+      },
     });
   } catch (err) {
-    console.error('Food order error:', err);
-    res.status(500).json({ error: 'Failed to place food order' });
+    logger.error('food_order_failed', { error: err.message });
+    res.status(500).json({ success: false, error: 'Failed to place food order', code: 'FOOD_ORDER_ERROR' });
   }
 });
 
-// Track Order status
+// Track Order status (returns real 404 if order does not exist)
 app.get('/order/:orderId', (req, res) => {
   try {
     const order = db.prepare('SELECT * FROM food_orders WHERE id = ?').get(req.params.orderId);
     if (!order) {
-      // Return simulated active order if fresh ID requested
-      return res.json({
-        success: true,
-        order: {
-          orderId: req.params.orderId,
-          status: 'OUT_FOR_DELIVERY_AT_PLATFORM',
-          statusDesc: 'Delivery agent Deepak Kumar is standing at Coach B4 with your thermal hot bag.',
-          stationName: 'Kota Junction (Platform 1)',
-          agentPhone: '+91 98234 11223',
-          etaMinutes: 6
-        }
+      return res.status(404).json({
+        success: false,
+        error: `Food order ${req.params.orderId} not found.`,
+        code: 'ORDER_NOT_FOUND',
       });
     }
 
     res.json({
       success: true,
+      testMode: true,
       order: {
         ...order,
         items: JSON.parse(order.items_json),
         statusStages: [
-          { title: 'Order Confirmed', time: '18:10', done: true },
-          { title: 'Kitchen Preparing Fresh Food', time: '18:15', done: true },
-          { title: 'Dispatched to Platform Agent', time: '18:32', done: true },
-          { title: 'Train Arriving at Platform 1', time: '18:40', active: true },
-          { title: 'Handover to Seat', time: '18:43', done: false }
-        ]
-      }
+          { title: 'Test Order Recorded', time: 'Created', done: true },
+          { title: 'Kitchen Prep (Simulated)', time: 'Pending', done: false },
+          { title: 'Platform Handover (Simulated)', time: 'Pending', done: false },
+        ],
+      },
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch order status' });
+    logger.error('track_food_order_failed', { error: err.message });
+    res.status(500).json({ success: false, error: 'Failed to fetch order status', code: 'FOOD_LOOKUP_ERROR' });
   }
 });
 
+app.use(notFoundHandler);
+app.use(errorHandler(logger));
+
 app.listen(PORT, () => {
-  console.log(`[FOOD-SERVICE] Running on port ${PORT}`);
+  logger.info('service_started', { port: PORT });
 });

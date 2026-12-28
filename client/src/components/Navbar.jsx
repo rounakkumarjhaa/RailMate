@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Train, Mic, Server, Globe, User, ShieldCheck, Wifi, WifiOff, Coins, Sun, Moon, Volume2, VolumeX, ChevronDown } from 'lucide-react';
+import { Train, Mic, Server, Globe, User, ShieldAlert, Wifi, WifiOff, Coins, Sun, Moon, Volume2, VolumeX, ChevronDown, Bell } from 'lucide-react';
 import { TRANSLATIONS } from '../data/translations';
 import { soundService } from '../services/soundService';
 
@@ -10,6 +10,8 @@ export default function Navbar({
   onOpenAuth,
   onOpenVoice,
   onOpenHealth,
+  onOpenNotifications,
+  unreadAlerts = 0,
   selectedLang,
   setSelectedLang,
   isOnline,
@@ -53,7 +55,10 @@ export default function Navbar({
     { id: 'booking', label: t.nav.booking, icon: '⚡' },
     { id: 'predictor', label: t.nav.predictor, icon: '📈' },
     { id: 'food', label: t.nav.food, icon: '🍱' },
-    { id: 'destinations', label: t.nav.destinations, icon: '🗺️' }
+    { id: 'stations', label: t.nav.stations || 'Stations', icon: '🚉' },
+    { id: 'destinations', label: t.nav.destinations, icon: '🗺️' },
+    { id: 'emergency', label: t.nav.emergency || 'SOS Info', icon: '🆘' },
+    { id: 'dashboard', label: t.nav.dashboard || 'Dashboard', icon: '👤' }
   ];
 
   const languages = [
@@ -62,33 +67,41 @@ export default function Navbar({
     { code: 'ta-IN', label: 'தமிழ்' },
     { code: 'te-IN', label: 'తెలుగు' },
     { code: 'bn-IN', label: 'বাংলা' },
-    { code: 'mr-IN', label: 'मराठी' }
+    { code: 'mr-IN', label: 'मराठी' },
+    { code: 'gu-IN', label: 'ગુજરાતી' }
   ];
 
   return (
     <header className="sticky top-0 z-40 w-full backdrop-blur-xl bg-slate-950/80 border-b border-slate-800/80 transition-all">
       
       {/* Top Banner Ticker */}
-      <div className="bg-gradient-to-r from-orange-600/90 via-amber-600/90 to-orange-700/90 text-white text-[11px] py-1 px-4 overflow-hidden font-medium">
+      <div className="bg-gradient-to-r from-orange-600/95 via-amber-600/95 to-orange-700/95 text-white text-[11px] py-1 px-4 overflow-hidden font-medium">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 truncate">
-            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-white/90" aria-hidden="true" />
             <span className="truncate">
-              🟢 12952 Tejas Rajdhani running on time • 🍛 Seat delivery live at Kota Jnr • ⚡ Direct UPI Zero Fee • 🎙️ AI Voice Assistant active
+              RailMate Indian Railway Travel Assistant • Live data labeled transparently • Test-mode checkout only • Emergency RailMadad: 139
             </span>
           </div>
 
           <div className="hidden sm:flex items-center gap-3 flex-shrink-0">
             {isOnline ? (
               <span className="flex items-center gap-1 text-[10px] bg-black/20 px-2 py-0.5 rounded-full">
-                <Wifi className="w-3 h-3 text-emerald-300" /> Gateway Synced
+                <Wifi className="w-3 h-3 text-emerald-300" /> Online
               </span>
             ) : (
-              <span className="flex items-center gap-1 text-[10px] bg-rose-900/60 text-rose-200 px-2 py-0.5 rounded-full">
-                <WifiOff className="w-3 h-3 text-rose-300" /> Offline SQLite Cache
+              <span className="flex items-center gap-1 text-[10px] bg-rose-900/70 text-rose-100 px-2 py-0.5 rounded-full">
+                <WifiOff className="w-3 h-3 text-rose-200" /> Offline Cache
               </span>
             )}
-            <span>RPF Helpline: 139</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('emergency')}
+              className="flex items-center gap-1 hover:underline"
+              aria-label="Open emergency assistance directory"
+            >
+              <ShieldAlert className="w-3 h-3" /> Helpline: 139
+            </button>
           </div>
         </div>
       </div>
@@ -123,20 +136,22 @@ export default function Navbar({
           </div>
 
           {/* Desktop Navigation Tabs */}
-          <nav className="hidden lg:flex items-center gap-1 bg-slate-900/80 p-1 rounded-2xl border border-slate-800">
+          <nav aria-label="Primary navigation" className="hidden xl:flex items-center gap-1 bg-slate-900/80 p-1 rounded-2xl border border-slate-800">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                     isActive
                       ? 'bg-orange-500 text-white shadow-md shadow-orange-500/20'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
                   }`}
                 >
-                  <span>{item.icon}</span>
+                  <span aria-hidden="true">{item.icon}</span>
                   <span>{item.label}</span>
                 </button>
               );
@@ -156,13 +171,33 @@ export default function Navbar({
               <span className="hidden sm:inline">AI Voice Assistant</span>
             </button>
 
+            {/* Notifications Button */}
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className="relative p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
+                title="Notifications & Journey Alerts"
+                aria-label={`Notifications${unreadAlerts > 0 ? `, ${unreadAlerts} unread` : ''}`}
+              >
+                <Bell className="w-4 h-4 text-slate-300" />
+                {unreadAlerts > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-white text-[9px] font-bold flex items-center justify-center">
+                    {unreadAlerts > 9 ? '9+' : unreadAlerts}
+                  </span>
+                )}
+              </button>
+            )}
+
             {/* Microservices Status Indicator */}
             <button
+              type="button"
               onClick={onOpenHealth}
               className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
               title="Microservices Cluster Health"
+              aria-label="Open microservices health dashboard"
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-amber-400'}`} />
               <Server className="w-4 h-4 text-slate-400" />
             </button>
 
@@ -171,6 +206,7 @@ export default function Navbar({
               <select
                 value={selectedLang}
                 onChange={(e) => setSelectedLang(e.target.value)}
+                aria-label="Select display and voice language"
                 className="appearance-none bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold py-2 pl-7 pr-3 rounded-xl cursor-pointer focus:outline-none"
               >
                 {languages.map((l) => (
@@ -352,13 +388,16 @@ export default function Navbar({
 
         </div>
 
-        {/* Mobile Navigation bar */}
-        <div className="flex lg:hidden overflow-x-auto gap-1 mt-2.5 pt-2 border-t border-slate-800/60 pb-1">
+        {/* Mobile & Tablet Navigation bar */}
+        <div role="tablist" aria-label="Secondary navigation" className="flex xl:hidden overflow-x-auto gap-1 mt-2.5 pt-2 border-t border-slate-800/60 pb-1">
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => setActiveTab(item.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex-shrink-0 transition-all flex items-center gap-1.5 ${
                   isActive
@@ -366,7 +405,7 @@ export default function Navbar({
                     : 'text-slate-400 hover:text-slate-200 bg-slate-900/60'
                 }`}
               >
-                <span>{item.icon}</span>
+                <span aria-hidden="true">{item.icon}</span>
                 <span>{item.label}</span>
               </button>
             );

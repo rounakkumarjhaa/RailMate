@@ -60,6 +60,15 @@ export const api = {
     }
   },
 
+  async getStationDetails(code) {
+    try {
+      const res = await fetch(`${API_BASE}/railway/stations/${encodeURIComponent(code)}`);
+      return await res.json();
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  },
+
   async searchTrains(from, to, date) {
     try {
       const res = await fetch(`${API_BASE}/railway/search-trains?from=${from}&to=${to}&date=${date || ''}`);

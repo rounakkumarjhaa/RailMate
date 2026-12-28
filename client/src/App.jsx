@@ -6,11 +6,14 @@ import TicketBookingPortal from './components/TicketBookingPortal';
 import ConfirmationPredictor from './components/ConfirmationPredictor';
 import FoodOrderingSystem from './components/FoodOrderingSystem';
 import DestinationChecklist from './components/DestinationChecklist';
+import StationAmenities from './components/StationAmenities';
 import VoiceAssistantModal from './components/VoiceAssistantModal';
 import MicroservicesStatusModal from './components/MicroservicesStatusModal';
 import AuthModal from './components/AuthModal';
 import UpiPaymentModal from './components/UpiPaymentModal';
 import JourneyShareModal from './components/JourneyShareModal';
+import ErrorBoundary from './components/ui/ErrorBoundary';
+import { ToastProvider } from './components/ui/ToastContext';
 import { Mic, Share2, ShieldCheck, Database, WifiOff, PhoneCall, Train, Sparkles } from 'lucide-react';
 import { TRANSLATIONS } from './data/translations';
 import { soundService } from './services/soundService';
@@ -111,7 +114,9 @@ export default function App() {
   };
 
   return (
+    <ToastProvider>
     <div className={`min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'} app-shell flex flex-col selection:bg-orange-500 selection:text-white transition-colors duration-200`}>
+      <a href="#main-content" className="skip-link">Skip to main content</a>
       
       {/* Top Navbar */}
       <Navbar
@@ -139,8 +144,8 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 md:py-8 space-y-8">
-        
+      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 md:py-8 space-y-8">
+        <ErrorBoundary>
         {/* Tab router */}
         {activeTab === 'tracker' && (
           <LiveTrainTracker onOpenShareModal={handleOpenShareModal} />
@@ -162,10 +167,14 @@ export default function App() {
           <FoodOrderingSystem user={user} />
         )}
 
+        {activeTab === 'stations' && (
+          <StationAmenities />
+        )}
+
         {activeTab === 'destinations' && (
           <DestinationChecklist />
         )}
-
+        </ErrorBoundary>
       </main>
 
       {/* Floating AI Voice Trigger Button */}
@@ -252,5 +261,6 @@ export default function App() {
       />
 
     </div>
+    </ToastProvider>
   );
 }

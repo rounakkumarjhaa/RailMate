@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { TrendingUp, HelpCircle, AlertCircle, CheckCircle, ArrowRight, Sparkles, ShieldAlert, BarChart3 } from 'lucide-react';
+import { TrendingUp, HelpCircle, AlertCircle, CheckCircle, ArrowRight, Sparkles, ShieldAlert, BarChart3, Info } from 'lucide-react';
 import { api } from '../services/api';
+import DataSourceBadge from './ui/DataSourceBadge';
 
 export default function ConfirmationPredictor({ onNavigateTab }) {
   const [wlNumber, setWlNumber] = useState('18');
@@ -34,12 +35,12 @@ export default function ConfirmationPredictor({ onNavigateTab }) {
     <div className="space-y-6">
       {/* Header */}
       <div className="glass-panel rounded-3xl p-6 relative overflow-hidden border border-slate-800">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/10 border border-orange-500/20 text-orange-400 text-xs font-semibold mb-2">
-          <Sparkles className="w-3.5 h-3.5" /> AI / Heuristic Prediction Engine
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <DataSourceBadge mode="heuristic" label="Transparent Heuristic Estimator" />
         </div>
-        <h2 className="text-2xl font-bold text-white">Ticket Confirmation Probability Predictor</h2>
-        <p className="text-xs text-slate-400">
-          Evaluates waiting list churn rate, coach cancellation patterns, chart timelines & seasonal historical datasets
+        <h2 className="text-2xl font-bold text-white">Waiting-List Confirmation Estimator</h2>
+        <p className="text-xs text-slate-400 mt-1">
+          Rule-based planning estimate showing every multiplier and assumption openly — not an official IRCTC/CRIS prediction.
         </p>
       </div>
 
@@ -188,13 +189,40 @@ export default function ConfirmationPredictor({ onNavigateTab }) {
               </div>
 
               {/* Deep Analysis */}
-              <div className="p-4 rounded-2xl bg-slate-900/50 border border-slate-800">
-                <div className="text-xs font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-orange-400" /> Statistical Breakdown
+              <div className="p-4 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3">
+                <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-orange-400" /> Transparent Factor Breakdown
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
                   {prediction.analysis}
                 </p>
+
+                {Array.isArray(prediction.factors) && prediction.factors.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                    {prediction.factors.map((f, idx) => (
+                      <div key={idx} className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-400 font-medium">{f.name}</span>
+                          <span className="font-mono font-bold text-orange-400">{f.value}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-300 mt-1">{f.impact}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {prediction.formula && (
+                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-[10px] font-mono text-slate-400 overflow-x-auto">
+                    Formula: {prediction.formula}
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2 pt-1 text-[11px] text-amber-300/90">
+                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    {prediction.disclaimer || 'Heuristic planning estimate only — not connected to live CRIS historical chart data.'}
+                  </span>
+                </div>
               </div>
 
               {/* Action recommendations */}

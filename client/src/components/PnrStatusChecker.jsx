@@ -1,12 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { Search, CheckCircle2, AlertTriangle, Clock, QrCode, Train, User, ShieldCheck, Database, ArrowRight, RefreshCw } from 'lucide-react';
+import { Search, CheckCircle2, AlertTriangle, Clock, QrCode, Train, User, ShieldCheck, Database, ArrowRight, RefreshCw, History } from 'lucide-react';
 import { api } from '../services/api';
+import DataSourceBadge from './ui/DataSourceBadge';
+import SkeletonCard from './ui/SkeletonCard';
 
 export default function PnrStatusChecker({ onNavigateTab }) {
   const [pnrInput, setPnrInput] = useState('2849102941');
   const [pnrData, setPnrData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [history, setHistory] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('railmate_pnr_history') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
 
   const samplePnrs = [
     { pnr: '2849102941', label: 'Confirmed (Tejas Rajdhani)' },
@@ -21,6 +31,14 @@ export default function PnrStatusChecker({ onNavigateTab }) {
       const data = await api.getPnrStatus(number);
       if (data.success) {
         setPnrData(data);
+        setHistory((prev) => {
+          const next = [
+            { pnr: data.pnr, trainNumber: data.trainNumber, route: `${data.fromStation?.code || ''}→${data.toStation?.code || ''}` },
+            ...prev.filter((item) => item.pnr !== data.pnr),
+          ].slice(0, 5);
+          try { localStorage.setItem('railmate_pnr_history', JSON.stringify(next)); } catch {}
+          return next;
+        });
       } else {
         setError(data.error || 'Invalid PNR Number');
       }
@@ -76,7 +94,7 @@ export default function PnrStatusChecker({ onNavigateTab }) {
 
         {/* Quick sample chips */}
         <div className="flex flex-wrap gap-2 mt-4 items-center">
-          <span className="text-xs text-slate-400 font-medium">Try Test PNRs:</span>
+          <span className="text-xs text-slate-400 font-medium">Try Sample PNRs:</span>
           {samplePnrs.map((s) => (
             <button
               key={s.pnr}
@@ -91,7 +109,31 @@ export default function PnrStatusChecker({ onNavigateTab }) {
             </button>
           ))}
         </div>
+
+        {/* Recent lookup history */}
+        {history.length > 0 && (
+          <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-slate-800/80 items-center">
+            <span className="text-[11px] text-slate-400 font-medium flex items-center gap-1">
+              <History className="w-3.5 h-3.5 text-orange-400" /> Recent:
+            </span>
+            {history.map((h) => (
+              <button
+                key={h.pnr}
+                type="button"
+                onClick={() => {
+                  setPnrInput(h.pnr);
+                  fetchPnr(h.pnr);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-[11px] font-mono text-slate-300 transition-colors"
+              >
+                {h.pnr} {h.route ? `• ${h.route}` : ''}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+
+      {loading && !pnrData && <SkeletonCard lines={4} />}
 
       {error && (
         <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -134,9 +176,21 @@ export default function PnrStatusChecker({ onNavigateTab }) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-3 flex-wrap">
+                <DataSourceBadge
+                  mode={pnrData.isOfflineData ? 'cached' : pnrData.isDemoMode ? 'simulated' : pnrData.isLiveData ? 'live' : 'curated'}
+                  label={
+                    pnrData.isOfflineData
+                      ? 'Offline Cache'
+                      : pnrData.isDemoMode
+                        ? 'Sample Preview (Not Live)'
+                        : pnrData.isLiveData
+                          ? 'Live ConfirmTkt Feed'
+                          : 'Provider Status'
+                  }
+                />
                 <div className="text-right">
-                  <div className="text-[10px] uppercase text-orange-200">PNR NUMBER</div>
+                  <div className="text-[10px] uppercase text-orange-100">PNR NUMBER</div>
                   <div className="text-xl font-mono font-black tracking-widest">{pnrData.pnr}</div>
                 </div>
                 <a
@@ -241,12 +295,12 @@ export default function PnrStatusChecker({ onNavigateTab }) {
               </div>
             </div>
 
-            {/* Perforated ticket footer with Barcode & Order food shortcut */}
+            {/* Perforated ticket footer with dynamic PNR barcode & Order food shortcut */}
             <div className="px-6 py-4 bg-slate-900/90 border-t border-dashed border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <QrCode className="w-8 h-8 text-slate-400" />
                 <div className="font-mono text-xs text-slate-400 tracking-widest">
-                  ||| | ||||| || |||||| | ||||| ||| 2849102941
+                  ||| | ||||| || |||||| | ||||| ||| {pnrData.pnr}
                 </div>
               </div>
 
@@ -254,7 +308,10 @@ export default function PnrStatusChecker({ onNavigateTab }) {
                 onClick={() => onNavigateTab('food')}
                 className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold flex items-center gap-2 transition-colors shadow-md shadow-orange-600/20"
               >
-                Order Hot Food to Coach {pnrData.passengers?.[0]?.coach || 'B4'} Berth {pnrData.passengers?.[0]?.berthNumber || '21'} <ArrowRight className="w-3.5 h-3.5" />
+                {pnrData.passengers?.[0]?.coach && pnrData.passengers[0].coach !== 'N/A'
+                  ? `Order Food to Coach ${pnrData.passengers[0].coach} Berth ${pnrData.passengers[0].berthNumber}`
+                  : 'Browse Seat Food Delivery'}
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 

@@ -68,6 +68,13 @@ db.exec(`
 try { db.exec('ALTER TABLE otp_store ADD COLUMN otp_hash TEXT;'); } catch (_) {}
 try { db.exec('ALTER TABLE otp_store ADD COLUMN attempts INTEGER DEFAULT 0;'); } catch (_) {}
 
+// Performance & lookup indexes
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+  CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
+  CREATE INDEX IF NOT EXISTS idx_saved_passengers_user ON saved_passengers(user_id);
+`);
+
 // Seed default demo user only if empty
 const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get();
 if (userCount.count === 0) {
@@ -319,6 +326,16 @@ app.post('/verify-otp', (req, res) => {
   });
 });
 
+// Current authenticated user
+app.get('/me', requireAuth, (req, res) => {
+  const user = db.prepare('SELECT id, name, email, phone, rail_coins FROM users WHERE id = ?').get(req.user.sub);
+  if (!user) {
+    return res.status(404).json({ success: false, error: 'User not found.', code: 'USER_NOT_FOUND' });
+  }
+  const passengers = db.prepare('SELECT * FROM saved_passengers WHERE user_id = ?').all(user.id);
+  res.json({ success: true, user: formatUser(user, passengers) });
+});
+
 // Profile (authenticated owner only)
 app.get('/profile/:id', requireAuth, (req, res) => {
   if (req.user.sub !== req.params.id) {
@@ -328,6 +345,24 @@ app.get('/profile/:id', requireAuth, (req, res) => {
   if (!user) {
     return res.status(404).json({ success: false, error: 'User not found.', code: 'USER_NOT_FOUND' });
   }
+  const passengers = db.prepare('SELECT * FROM saved_passengers WHERE user_id = ?').all(user.id);
+  res.json({ success: true, user: formatUser(user, passengers) });
+});
+
+// Update profile display name (authenticated owner only)
+app.put('/profile/:id', requireAuth, (req, res) => {
+  if (req.user.sub !== req.params.id) {
+    return res.status(403).json({ success: false, error: 'Forbidden: cannot modify another user profile.', code: 'FORBIDDEN' });
+  }
+  const name = cleanString(req.body?.name, 80);
+  if (!name || name.length < 2) {
+    return res.status(400).json({ success: false, error: 'Name must be at least 2 characters.', code: 'INVALID_NAME' });
+  }
+  const info = db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, req.params.id);
+  if (info.changes === 0) {
+    return res.status(404).json({ success: false, error: 'User not found.', code: 'USER_NOT_FOUND' });
+  }
+  const user = db.prepare('SELECT id, name, email, phone, rail_coins FROM users WHERE id = ?').get(req.params.id);
   const passengers = db.prepare('SELECT * FROM saved_passengers WHERE user_id = ?').all(user.id);
   res.json({ success: true, user: formatUser(user, passengers) });
 });
@@ -367,6 +402,19 @@ app.post('/passengers', requireAuth, (req, res) => {
       food_preference: foodPreference,
     },
   });
+});
+
+// Delete saved passenger (authenticated owner only)
+app.delete('/passengers/:id', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT id, user_id FROM saved_passengers WHERE id = ?').get(req.params.id);
+  if (!existing) {
+    return res.status(404).json({ success: false, error: 'Saved passenger not found.', code: 'PASSENGER_NOT_FOUND' });
+  }
+  if (existing.user_id !== req.user.sub) {
+    return res.status(403).json({ success: false, error: 'Forbidden: cannot delete another user passenger.', code: 'FORBIDDEN' });
+  }
+  db.prepare('DELETE FROM saved_passengers WHERE id = ?').run(req.params.id);
+  res.json({ success: true, deletedId: req.params.id });
 });
 
 app.use(notFoundHandler);

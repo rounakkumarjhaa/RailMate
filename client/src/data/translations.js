@@ -9,7 +9,10 @@ export const TRANSLATIONS = {
       booking: 'टिकट बुकिंग',
       predictor: 'कन्फर्मेशन संभावना',
       food: 'सीट पर खाना',
+      stations: 'स्टेशन सुविधाएं',
       destinations: 'पर्यटन स्थल',
+      emergency: 'आपातकालीन SOS',
+      dashboard: 'डैशबोर्ड',
       share: 'यात्रा साझा करें',
       voice: 'वॉयस असिस्टेंट'
     },
@@ -47,7 +50,10 @@ export const TRANSLATIONS = {
       booking: 'Book Tickets',
       predictor: 'Confirmation Chance',
       food: 'Seat Food Delivery',
+      stations: 'Stations',
       destinations: 'Destinations',
+      emergency: 'SOS Info',
+      dashboard: 'Dashboard',
       share: 'Share Journey',
       voice: 'Voice AI'
     },
@@ -85,7 +91,10 @@ export const TRANSLATIONS = {
       booking: 'டிக்கெட் முன்பதிவு',
       predictor: 'உறுதிப்படுத்தல் வாய்ப்பு',
       food: 'இருக்கையில் உணவு',
+      stations: 'நிலையங்கள்',
       destinations: 'சுற்றுலா தலங்கள்',
+      emergency: 'அவசர உதவி',
+      dashboard: 'டாஷ்போர்டு',
       share: 'பயணத்தை பகிர்க',
       voice: 'குரல் உதவி'
     },
@@ -123,7 +132,10 @@ export const TRANSLATIONS = {
       booking: 'టిక్కెట్ బుకింగ్',
       predictor: 'కన్ఫర్మేషన్ సంభావ్యత',
       food: 'సీటు వద్ద ఆహారం',
+      stations: 'స్టేషన్లు',
       destinations: 'గమ్యస్థానాలు',
+      emergency: 'అత్యవసర SOS',
+      dashboard: 'డాష్‌బోర్డ్',
       share: 'ప్రయాణాన్ని పంచుకోండి',
       voice: 'వాయిస్ AI'
     },
@@ -161,7 +173,10 @@ export const TRANSLATIONS = {
       booking: 'টিকিট বুকিং',
       predictor: 'নিশ্চিতকরণের সম্ভাবনা',
       food: 'সিটে খাবার অর্ডার',
+      stations: 'স্টেশন সুবিধা',
       destinations: 'ভ্রমণ গন্তব্য',
+      emergency: 'জরুরি SOS',
+      dashboard: 'ড্যাশবোর্ড',
       share: 'যাত্রা শেয়ার করুন',
       voice: 'ভয়েস সহকারী'
     },
@@ -199,7 +214,10 @@ export const TRANSLATIONS = {
       booking: 'तिकीट बुकिंग',
       predictor: 'कन्फर्मेशन शक्यता',
       food: 'जागेवर जेवण',
+      stations: 'स्थानके',
       destinations: 'पर्यटन स्थळे',
+      emergency: 'तातडीचे SOS',
+      dashboard: 'डॅशबोर्ड',
       share: 'प्रवास शेअर करा',
       voice: 'व्हॉइस असिस्टंट'
     },
@@ -226,6 +244,47 @@ export const TRANSLATIONS = {
       speed: 'वेग',
       delay: 'विलंब',
       platform: 'प्लॅटफॉर्म'
+    }
+  },
+  'gu-IN': {
+    appName: 'રેલમેટ',
+    tagline: 'ભારતીય રેલવે સ્માર્ટ AI મુસાફરી સહાયક',
+    nav: {
+      tracking: 'લાઇવ ટ્રેન ટ્રેકર',
+      pnr: 'PNR સ્થિતિ',
+      booking: 'ટિકિટ બુકિંગ',
+      predictor: 'કન્ફર્મેશન અંદાજ',
+      food: 'સીટ પર ભોજન',
+      stations: 'સ્ટેશન સુવિધાઓ',
+      destinations: 'પર્યટન સ્થળો',
+      emergency: 'ઇમરજન્સી SOS',
+      dashboard: 'ડેશબોર્ડ',
+      share: 'યાત્રા શેર કરો',
+      voice: 'વોઇસ AI'
+    },
+    actions: {
+      search: 'શોધો',
+      bookNow: 'હવે બુક કરો',
+      trackLive: 'લાઇવ ટ્રેક કરો',
+      checkPnr: 'PNR તપાસો',
+      orderFood: 'ભોજન મંગાવો',
+      shareJourney: 'શેર કરો',
+      payViaUpi: 'UPI ટેસ્ટ ચુકવણી',
+      sosAlert: 'ઇમરજન્સી SOS',
+      offlineActive: 'ઓફલાઇન કેશ સક્રિય'
+    },
+    labels: {
+      trainNumber: 'ટ્રેન નંબર અથવા નામ',
+      pnrNumber: '10 અંકનો PNR નંબર',
+      source: 'ક્યાંથી',
+      destination: 'ક્યાં સુધી',
+      date: 'મુસાફરી તારીખ',
+      class: 'વર્ગ',
+      quota: 'ક્વોટા',
+      status: 'સ્થિતિ',
+      speed: 'ઝડપ',
+      delay: 'વિલંબ',
+      platform: 'પ્લેટફોર્મ'
     }
   }
 };

@@ -1,6 +1,6 @@
-// Offline Data Caching Engine (Room / SQLite equivalent schema for browser & hybrid app)
+// Offline Data Caching Engine (IndexedDB schema with localStorage fallback)
 const DB_NAME = 'RailMate_Offline_SQLite_DB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 class OfflineStorageEngine {
   constructor() {
@@ -10,10 +10,10 @@ class OfflineStorageEngine {
   }
 
   init() {
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       if (typeof window === 'undefined' || !window.indexedDB) {
         this.fallbackMemory = {};
-        resolve();
+        resolve(null);
         return;
       }
 
@@ -21,7 +21,6 @@ class OfflineStorageEngine {
 
       request.onupgradeneeded = (event) => {
         const db = event.target.result;
-        // SQLite-like tables
         if (!db.objectStoreNames.contains('pnr_cache')) {
           db.createObjectStore('pnr_cache', { keyPath: 'pnr' });
         }
@@ -37,6 +36,12 @@ class OfflineStorageEngine {
         if (!db.objectStoreNames.contains('settings_cache')) {
           db.createObjectStore('settings_cache', { keyPath: 'key' });
         }
+        if (!db.objectStoreNames.contains('saved_journeys')) {
+          db.createObjectStore('saved_journeys', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('notifications_cache')) {
+          db.createObjectStore('notifications_cache', { keyPath: 'id' });
+        }
       };
 
       request.onsuccess = (event) => {
@@ -46,14 +51,13 @@ class OfflineStorageEngine {
         resolve(this.db);
       };
 
-      request.onerror = (event) => {
+      request.onerror = () => {
         console.warn('IndexedDB unavailable, falling back to localStorage');
         resolve(null);
       };
     });
   }
 
-  // Seed default data so user has immediate offline access even on first launch without internet
   seedInitialOfflineDefaults() {
     this.setCachedPnr('2849102941', {
       pnr: '2849102941',
@@ -61,35 +65,35 @@ class OfflineStorageEngine {
       trainName: 'New Delhi - Mumbai Central Tejas Rajdhani Express',
       fromStation: { code: 'NDLS', name: 'New Delhi' },
       toStation: { code: 'MMCT', name: 'Mumbai Central' },
-      dateOfJourney: '06 Oct 2026',
+      dateOfJourney: 'Sample Preview',
       journeyClass: '3A',
       quota: 'GN',
-      chartingStatus: 'CHART PREPARED',
+      chartingStatus: 'SAMPLE PREVIEW',
       platformNumber: '1',
       confirmationProbability: 100,
+      isDemoMode: true,
       cachedAt: new Date().toISOString(),
       passengers: [
-        { number: 1, name: 'Rajesh Kumar Sharma', bookingStatus: 'CNF/B4/21', currentStatus: 'CNF/B4/21', coach: 'B4', berthNumber: 21, berthType: 'Lower' },
-        { number: 2, name: 'Pooja Sharma', bookingStatus: 'CNF/B4/22', currentStatus: 'CNF/B4/22', coach: 'B4', berthNumber: 22, berthType: 'Middle' }
-      ]
+        { number: 1, name: 'Sample Passenger 1', bookingStatus: 'CNF/B4/21', currentStatus: 'CNF/B4/21', coach: 'B4', berthNumber: 21, berthType: 'Lower' },
+      ],
     });
   }
 
   async set(storeName, data) {
+    const fallbackKey = `${storeName}_${data.pnr || data.trainNumber || data.destinationId || data.id || data.key || 'item'}`;
     if (!this.db) {
       try {
-        localStorage.setItem(`${storeName}_${data.pnr || data.trainNumber || data.id || 'item'}`, JSON.stringify(data));
-      } catch (e) {}
-      return;
+        localStorage.setItem(fallbackKey, JSON.stringify(data));
+      } catch {}
+      return true;
     }
     return new Promise((resolve) => {
       try {
         const tx = this.db.transaction([storeName], 'readwrite');
-        const store = tx.objectStore(storeName);
-        store.put(data);
+        tx.objectStore(storeName).put(data);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
-      } catch (e) {
+      } catch {
         resolve(false);
       }
     });
@@ -100,39 +104,70 @@ class OfflineStorageEngine {
       try {
         const val = localStorage.getItem(`${storeName}_${key}`);
         return val ? JSON.parse(val) : null;
-      } catch (e) {
+      } catch {
         return null;
       }
     }
     return new Promise((resolve) => {
       try {
         const tx = this.db.transaction([storeName], 'readonly');
-        const store = tx.objectStore(storeName);
-        const req = store.get(key);
+        const req = tx.objectStore(storeName).get(key);
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => resolve(null);
-      } catch (e) {
+      } catch {
         resolve(null);
       }
     });
   }
 
+  async delete(storeName, key) {
+    if (!this.db) {
+      try {
+        localStorage.removeItem(`${storeName}_${key}`);
+      } catch {}
+      return true;
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = this.db.transaction([storeName], 'readwrite');
+        tx.objectStore(storeName).delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
   async getAll(storeName) {
-    if (!this.db) return [];
+    if (!this.db) {
+      try {
+        const prefix = `${storeName}_`;
+        const items = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(prefix)) {
+            items.push(JSON.parse(localStorage.getItem(k)));
+          }
+        }
+        return items;
+      } catch {
+        return [];
+      }
+    }
     return new Promise((resolve) => {
       try {
         const tx = this.db.transaction([storeName], 'readonly');
-        const store = tx.objectStore(storeName);
-        const req = store.getAll();
+        const req = tx.objectStore(storeName).getAll();
         req.onsuccess = () => resolve(req.result || []);
         req.onerror = () => resolve([]);
-      } catch (e) {
+      } catch {
         resolve([]);
       }
     });
   }
 
-  // High-level helpers
+  // PNR cache
   async setCachedPnr(pnr, data) {
     return this.set('pnr_cache', { ...data, pnr, cachedAt: new Date().toISOString() });
   }
@@ -141,6 +176,7 @@ class OfflineStorageEngine {
     return this.get('pnr_cache', pnr);
   }
 
+  // Offline test tickets
   async saveOfflineTicket(ticket) {
     return this.set('tickets_cache', { ...ticket, savedAt: new Date().toISOString() });
   }
@@ -149,6 +185,7 @@ class OfflineStorageEngine {
     return this.getAll('tickets_cache');
   }
 
+  // Train schedules
   async cacheTrainSchedule(trainNumber, scheduleData) {
     return this.set('schedules_cache', { trainNumber, ...scheduleData, cachedAt: new Date().toISOString() });
   }
@@ -157,6 +194,7 @@ class OfflineStorageEngine {
     return this.get('schedules_cache', trainNumber);
   }
 
+  // Travel checklists
   async saveChecklist(destinationId, checkedItems) {
     return this.set('checklist_cache', { destinationId, checkedItems, updatedAt: new Date().toISOString() });
   }
@@ -164,6 +202,53 @@ class OfflineStorageEngine {
   async getChecklist(destinationId) {
     const res = await this.get('checklist_cache', destinationId);
     return res ? res.checkedItems : [];
+  }
+
+  // Saved journeys
+  async saveJourney(journey) {
+    const id = journey.id || `jrn_${journey.trainNumber}_${Date.now()}`;
+    return this.set('saved_journeys', { ...journey, id, savedAt: journey.savedAt || new Date().toISOString() });
+  }
+
+  async getSavedJourneys() {
+    const list = await this.getAll('saved_journeys');
+    return list.sort((a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0));
+  }
+
+  async removeSavedJourney(id) {
+    return this.delete('saved_journeys', id);
+  }
+
+  // Notifications
+  async saveNotification(notification) {
+    const id = notification.id || `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    return this.set('notifications_cache', { ...notification, id, createdAt: notification.createdAt || new Date().toISOString() });
+  }
+
+  async getNotifications() {
+    const list = await this.getAll('notifications_cache');
+    return list.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  }
+
+  async deleteNotification(id) {
+    return this.delete('notifications_cache', id);
+  }
+
+  async getCacheStats() {
+    const [pnrs, tickets, schedules, journeys, notifications] = await Promise.all([
+      this.getAll('pnr_cache'),
+      this.getAll('tickets_cache'),
+      this.getAll('schedules_cache'),
+      this.getAll('saved_journeys'),
+      this.getAll('notifications_cache'),
+    ]);
+    return {
+      pnrs: pnrs.length,
+      tickets: tickets.length,
+      schedules: schedules.length,
+      journeys: journeys.length,
+      notifications: notifications.length,
+    };
   }
 }
 

@@ -1,4 +1,23 @@
 node_modules/
 dist/
+coverage/
 *.log
 .DS_Store
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# SQLite transient files
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+
+# Editor & OS artifacts
+.vscode/
+.idea/
+__pycache__/
+*.pyc

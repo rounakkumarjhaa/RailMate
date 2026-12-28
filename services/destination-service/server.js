@@ -1,17 +1,24 @@
 import express from 'express';
 import cors from 'cors';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { FAMOUS_PLACES_NEARBY } from './famousPlaces.js';
+import { loadEnvFile, SERVICE_PORTS } from '../shared/config.js';
+import { createLogger, requestLogger } from '../shared/logger.js';
+import { attachRequestId, securityHeaders, buildCorsOptions } from '../shared/security.js';
+import { notFoundHandler, errorHandler } from '../shared/errors.js';
+import { buildHealthPayload } from '../shared/response.js';
+import { cleanString } from '../shared/validate.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+loadEnvFile();
 
+const logger = createLogger('destination-service');
 const app = express();
-const PORT = process.env.PORT || 5005;
+const PORT = process.env.PORT || SERVICE_PORTS.destinations;
 
-app.use(cors());
-app.use(express.json());
+app.use(attachRequestId);
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(express.json({ limit: '512kb' }));
+app.use(requestLogger(logger));
 
 // Recommended rail travel destinations dataset with high-res photos & dynamic checklist
 const DESTINATIONS = [
@@ -1004,17 +1011,15 @@ async function fetchGooglePlacesLive(query, location = '') {
 }
 
 // Routes
-app.get('/health', (req, res) => {
-  res.json({
-    service: 'destination-service',
-    status: 'healthy',
-    port: PORT,
-    destinationsCount: DESTINATIONS.length,
-    placesToVisitCount: PLACES_TO_VISIT.length,
-    famousNearbyPlacesCount: FAMOUS_PLACES_NEARBY.length,
-    googlePlacesApiConfigured: !!(process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_API_KEY),
-    timestamp: new Date().toISOString()
-  });
+app.get('/health', (_req, res) => {
+  res.json(
+    buildHealthPayload('destination-service', PORT, {
+      destinationsCount: DESTINATIONS.length,
+      placesToVisitCount: PLACES_TO_VISIT.length,
+      famousNearbyPlacesCount: FAMOUS_PLACES_NEARBY.length,
+      googlePlacesApiConfigured: Boolean(process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_API_KEY),
+    })
+  );
 });
 
 // List all destinations with optional search and category filters
@@ -1193,11 +1198,12 @@ app.get('/places-to-visit', async (req, res) => {
   });
 });
 
-// Google Places API adapter (Search nearby places / station amenities with pictures)
+// Curated / Google Places station amenities search
 app.get('/google-places-search', (req, res) => {
-  const { query = 'lounge', stationCode = 'NDLS' } = req.query;
+  const query = cleanString(String(req.query.query || 'lounge'), 80);
+  const stationCode = cleanString(String(req.query.stationCode || 'NDLS'), 10).toUpperCase();
 
-  const mockPlaces = [
+  const curatedPlaces = [
     {
       placeId: 'pl_1',
       name: `IRCTC Executive Luxury Lounge (${stationCode})`,
@@ -1243,13 +1249,23 @@ app.get('/google-places-search', (req, res) => {
 
   res.json({
     success: true,
+    source: 'curated',
+    isLiveData: false,
     query,
     stationCode,
-    results: mockPlaces
+    note: 'Curated sample station amenities. Configure GOOGLE_PLACES_API_KEY for live Google Places lookups.',
+    results: curatedPlaces
   });
 });
 
+app.use(notFoundHandler);
+app.use(errorHandler(logger));
+
 app.listen(PORT, () => {
-  console.log(`[DESTINATION-SERVICE] Running on port ${PORT}`);
-  console.log(`[DESTINATION-SERVICE] Serving ${DESTINATIONS.length} destinations, ${PLACES_TO_VISIT.length} attractions & ${FAMOUS_PLACES_NEARBY.length} nearby famous places`);
+  logger.info('service_started', {
+    port: PORT,
+    destinations: DESTINATIONS.length,
+    placesToVisit: PLACES_TO_VISIT.length,
+    nearbyPlaces: FAMOUS_PLACES_NEARBY.length,
+  });
 });
